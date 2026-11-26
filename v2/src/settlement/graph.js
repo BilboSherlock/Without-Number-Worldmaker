@@ -49,7 +49,8 @@ export function buildStreetGraph(streets, o) {
         const s = segs[i];
         if (s.st === st) continue;
         const h = nearestOnSegment(p[0], p[1], A(s), B(s));
-        if (h.d <= tol && (!best || h.d < best.d)) best = { ...h, i };
+        // never onto a stretch over water (a bridge), unless the street already ends in water
+        if (h.d <= tol && (!best || h.d < best.d) && !(o.wet?.(h.x, h.y) && !o.wet(p[0], p[1]))) best = { ...h, i };
       }
       if (best) {
         const s = segs[best.i];

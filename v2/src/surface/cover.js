@@ -11,7 +11,7 @@
  *
  * At the finest levels, trees, shrubs and boulders are placed at true size by a priority-based spacing constraint.
  */
-import { addressOf, latticeVec, tangentFrame, spacingKm, MAX_LEVEL } from '../kernel/hexgrid.js';
+import { addressOf, latticeVec, neighboursOf, tangentFrame, spacingKm, MAX_LEVEL } from '../kernel/hexgrid.js';
 import { clamp, smoothstep } from '../kernel/math.js';
 import { BIOMES, BIOME } from '../data/earth.js';
 import { surfaceOf, hashInt, unit, WATER } from './field.js';
@@ -226,16 +226,26 @@ export class Cover {
 
   /**
    * The object standing in a hex of the object level, or null. Two objects never crowd: where proposals would overlap,
-   * the higher priority wins, a rule each hex can settle from its neighbours alone.
+   * the higher priority wins, a rule each hex can settle from the two rings of hexes round it. (One ring is not enough:
+   * an object may stand up to half a hex off its centre, and the largest are wider than a hex.)
    */
   objectIn(level, a, neighbours) {
     const own = this.#proposal(level, a);
     if (!own) return null;
     const Rm = this.surface.Rm;
-    for (const b of neighbours) {
+    const crowds = (b) => {
       const other = this.#proposal(level, b);
-      if (!other || other.priority <= own.priority) continue;
-      if (Math.hypot(own.p[0] - other.p[0], own.p[1] - other.p[1], own.p[2] - other.p[2]) * Rm < (own.radius + other.radius) * 0.75) return null;
+      return !!other && other.priority > own.priority && Math.hypot(own.p[0] - other.p[0], own.p[1] - other.p[1], own.p[2] - other.p[2]) * Rm < (own.radius + other.radius) * 0.75;
+    };
+    if (neighbours.some(crowds)) return null;
+    const near = new Set([a, ...neighbours].map((h) => `${h.face},${h.i},${h.j}`));
+    for (const n of neighbours) {
+      for (const b of neighboursOf(n)) {
+        const key = `${b.face},${b.i},${b.j}`;
+        if (near.has(key)) continue;
+        near.add(key);
+        if (crowds(b)) return null;
+      }
     }
     const s = this.surface.sample(own.p, 4, this.tmp);
     if (s.water || s.riverDist < s.riverWidth / 2 + own.radius) return null;

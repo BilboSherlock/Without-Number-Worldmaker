@@ -36,6 +36,7 @@ export class PlanetMap {
     this.buf = document.createElement('canvas'); this.bctx = this.buf.getContext('2d');
     this.moving = false; this.dirty = true; this.pending = false; this.idleTimer = 0;
     this.ground = new GroundRenderer(() => this.invalidate());
+    this.objects = {}; // trees and rocks last found, kept while the view moves
     this.hex = null; // the picked reference hex, any level
     // the GPU draws the ground on a canvas behind this one; this canvas keeps only the vector overlays
     this.gl = null; this.renderer = 'cpu';
@@ -92,7 +93,7 @@ export class PlanetMap {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     if (this.glCanvas && (this.glCanvas.width !== w || this.glCanvas.height !== h)) { this.glCanvas.width = w; this.glCanvas.height = h; }
     this.dpr = dpr;
-    this.invalidate();
+    if (this.W) this.draw(); else this.invalidate();
   }
 
   invalidate() {
@@ -121,6 +122,7 @@ export class PlanetMap {
       width: this.canvas.width, height: this.canvas.height, mpp: this.mpp, centre: llToVec(this.view.lat, this.view.lon),
       unproject: (x, y) => { const ll = this.unproject(x, y); return ll ? llToVec(ll[0], ll[1]) : null; },
       project: (v) => this.project(Math.asin(clamp(v[1], -1, 1)), Math.atan2(v[2], v[0])),
+      ...(this.projection === 'flat' ? { kx: this.scale, ky: this.scaleY } : {}),
     };
   }
 
@@ -299,12 +301,12 @@ export class PlanetMap {
     const pxPerCell = (flat ? this.scale : (Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * z) * W.grid.step;
     const proj = this.proj();
     // closer than a simulation hex, the ground comes from the continuous surface
-    const detail = pxPerCell > 14 && DETAIL_LAYERS.has(this.layerId);
-    if (detail && !this.moving) {
-      const key = [this.layerId, this.month, this.projection, proj.width, proj.height, this.view.lat, this.view.lon, this.view.zoom].join();
-      this.ground.request(key, W, proj, this.layerId, this.month);
-      if (this.ground.key === key) this.ground.draw(ctx);
-    } else if (!detail) this.ground.cancel();
+    // it fades in over a range of zoom rather than switching on
+    const fade = DETAIL_LAYERS.has(this.layerId) ? smoothstep(14, 24, pxPerCell) : 0, detail = fade > 0;
+    if (detail) {
+      if (!this.moving) this.ground.request([this.layerId, this.month, this.projection, proj.width, proj.height, this.view.lat, this.view.lon, this.view.zoom].join(), W, proj, this.layerId, this.month);
+      this.ground.draw(ctx, proj, this.layerId, this.month, fade);
+    } else this.ground.cancel();
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     const P = (lat, lon) => this.project(lat, lon);
@@ -323,7 +325,7 @@ export class PlanetMap {
       ctx.stroke();
     }
     if (on.has('rivers')) drawLines(ctx, W, proj, 'river', dpr);
-    if (detail && !this.moving) drawObjects(ctx, W, proj);
+    if (detail) drawObjects(ctx, W, proj, this.objects, !this.moving);
     if (on.has('roads')) drawLines(ctx, W, proj, 'road', dpr);
     if (on.has('sea')) { ctx.setLineDash([6 * dpr, 5 * dpr]); ctx.strokeStyle = 'rgba(140,210,255,0.8)'; ctx.lineWidth = dpr * 1.2; ctx.beginPath(); for (const path of prep.sea) { let first = true, px0 = 0; for (let i = 0; i < path.length; i += 2) { const p = P(path[i], path[i + 1]); if (!p[2] || (flat && !first && Math.abs(p[0] - px0) > this.canvas.width / 2)) { first = true; continue; } first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; px0 = p[0]; } } ctx.stroke(); ctx.setLineDash([]); }
     if (on.has('air')) { ctx.setLineDash([2 * dpr, 6 * dpr]); ctx.strokeStyle = 'rgba(255,230,140,0.7)'; ctx.lineWidth = dpr; ctx.beginPath(); for (let i = 0; i < prep.air.length; i += 4) { const s = seg(prep.air, i); if (s && inView(s[0][0], s[0][1])) { ctx.moveTo(s[0][0], s[0][1]); ctx.lineTo(s[1][0], s[1][1]); } } ctx.stroke(); ctx.setLineDash([]); }
@@ -380,17 +382,17 @@ export class PlanetMap {
     ctx.restore();
   }
 
-  /** Towns whose street plan is big enough on screen open out of their dots (flat projection, once the view settles). */
+  /** Towns whose street plan is big enough on screen open out of their dots (flat projection). New plans wait for a still view. */
   #drawTowns(ctx) {
     const get = this.hooks.getTown, W = this.W;
-    if (!get || this.projection !== 'flat' || this.moving) return;
+    if (!get || this.projection !== 'flat') return;
     const ky = this.scaleY / (W.grid.R * 1000), dpr = this.dpr ?? 1;
     for (const c of this.prep.cities) {
       const est = Math.min(1500, Math.max(70, Math.sqrt(c.pop / 0.015 / Math.PI)));
       if (est * 2 * ky < 110 * dpr) continue;
       const p = this.project(c.lat, c.lon), m = est * 2 * ky;
       if (p[0] < -m || p[1] < -m || p[0] > this.canvas.width + m || p[1] > this.canvas.height + m) continue;
-      const plan = get(c.id);
+      const plan = get(c.id, !this.moving);
       if (!plan || plan.schematic) continue;
       const kx = this.scale / (W.grid.R * 1000 * Math.max(0.05, Math.cos(c.lat)));
       ctx.save();
@@ -497,7 +499,7 @@ function prepare(W) {
   for (const r of W.ruins ?? []) out.ruins.push({ lat: g.lat[r.cell], lon: g.lon[r.cell] });
   for (const s of W.perilousSites ?? []) out.sites.push({ lat: g.lat[s.cell], lon: g.lon[s.cell], color: s.kind === 'danger' ? '#ff6a4a' : '#6af0c0' });
   for (const s of W.sites ?? []) out.sites.push({ lat: g.lat[s.cell], lon: g.lon[s.cell], color: s.kind === 'ruin' ? '#c8a0ff' : '#ffd070' });
-  const lbl = { Continent: [15, '#fff', 0, true], Ocean: [14, '#bfe3ff', 0, true], Sea: [12, '#bfe3ff', 1, true], Island: [11, '#fff', 1.4, false], Isle: [10, '#eee', 3, false], Mountains: [11, '#f4e4cc', 1.2, true], River: [10, '#9fd4ff', 3, true], Lake: [10, '#9fd4ff', 2.4, true], 'Salt lake': [10, '#d8ecff', 2.4, true], Forest: [11, '#b9f0a8', 2.2, true], Desert: [11, '#ffe39a', 2.2, true], Plain: [11, '#dff0a0', 2.4, true], Tundra: [11, '#e0ecf2', 2.6, true], Swamp: [10, '#b5d9c4', 3, true] };
+  const lbl = { Continent: [15, '#fff', 0, true], Ocean: [14, '#bfe3ff', 0, true], Sea: [12, '#bfe3ff', 1, true], Island: [11, '#fff', 1.4, false], Isle: [10, '#eee', 3, false], Mountains: [11, '#f4e4cc', 1.2, true], River: [10, '#9fd4ff', 3, true], Lake: [10, '#9fd4ff', 2.4, true], 'Salt lake': [10, '#d8ecff', 2.4, true], Forest: [11, '#b9f0a8', 2.2, true], Desert: [11, '#ffe39a', 2.2, true], Plain: [11, '#dff0a0', 2.4, true], Tundra: [11, '#e0ecf2', 2.6, true], Swamp: [10, '#b5d9c4', 3, true], Plateau: [10, '#f0d8b8', 2.2, true], Rift: [10, '#f0c8a0', 2.4, true], 'Table mountain': [10, '#f4e4cc', 3, true], Spire: [10, '#f4e4cc', 3, true], Pit: [10, '#e8b8a0', 2.4, true] };
   for (const f of W.features ?? []) { const l = lbl[f.type]; if (l) out.labels.push({ name: f.name, lat: g.lat[f.cell], lon: g.lon[f.cell], size: l[0], color: l[1], tier: l[2], italic: l[3] }); }
   return out;
 }

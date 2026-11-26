@@ -131,11 +131,9 @@ export function generatePlan(S, ctx) {
   plan.core = { x: grid.x[core], y: grid.y[core] };
 
   // the main roads come first: the planet's own, or invented ones where there are none
-  const mainW = ROAD_WIDTH[tl] * 1.4;
+  const mainW = ROAD_WIDTH[tl] * 1.2;
   let roads = W && town ? clipRoads(W, town, width, height) : [];
   if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R });
-  // a town at the end of the line has only one way out: local tracks give its streets somewhere else to start
-  else if (roads.map((r) => headingFrom(plan.core, r)).filter(Boolean).every((h, _, all) => h[0] * all[0][0] + h[1] * all[0][1] > 0.5)) roads = [...roads, ...inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R })];
 
   // sites that take real ground (ports on the shore, landing fields, runways, stations) are placed clear of those roads and
   // their precincts reserved, so the streets grow around them and never across them
@@ -161,34 +159,44 @@ export function generatePlan(S, ctx) {
   const nearStreet = (px, py, rad) => grid.within(px, py, rad + cs * 0.3, (j) => street[j] > 0);
 
   const mains = roads.map((road, i) => {
-    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: road.invented ? mainW : Math.max(road.cls >= 3 ? 10 : 6, mainW * (road.cls >= 2 ? 1 : 0.7)), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented };
+    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: Math.max(5, road.invented ? mainW * (W ? 0.55 : 1) : mainW * (road.cls >= 2 ? 1 : 0.55)), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented };
     streets.push(st); rasterise(st.pts, 3, st.width);
     return st;
   });
-  // each site gets a service road from its gate to the town centre, which side streets can branch from like any other main
+  // each site's service road runs from its gate to the nearest road already there, not all the way to the centre: the shortest
+  // piece of new road that connects it. Side streets branch from it like any other main
   const access = [];
-  const serve = sites.length ? streetRouter({ grid, water, slope, tl, sites, width: ROAD_WIDTH[tl] * 1.3 }) : null;
+  const serve = sites.length ? streetRouter({ grid, water, slope, tl, sites, width: ROAD_WIDTH[tl] }) : null;
   for (const s of sites) {
-    const pts = serve(s.gate, [plan.core.x, plan.core.y]);
+    const join = nearestOnRoads(s.gate, [...mains, ...access]) ?? [plan.core.x, plan.core.y];
+    if (Math.hypot(join[0] - s.gate[0], join[1] - s.gate[1]) < grid.cs * 2) continue; // the gate already opens on a road
+    const pts = serve(s.gate, join);
     if (!pts || pts.length < 2) continue;
-    const st = { id: streets.length, name: s.roadName, pts, cls: 3, main: true, width: ROAD_WIDTH[tl] * (s.type === 'rail' || s.type === 'airport' ? 1.1 : 1.3), built: S.founded + S.age * 0.2, site: s.id };
+    const st = { id: streets.length, name: s.roadName, pts, cls: 3, main: true, width: ROAD_WIDTH[tl], built: S.founded + S.age * 0.2, site: s.id };
     streets.push(st); access.push(st); rasterise(pts, 3, st.width);
   }
 
   // local streets grow off the roads, generation by generation
   const planned = /Planned|Colonial|Military|Corporate/.test(S.origin ?? '') && tl >= 2 && rng.chance(0.75);
   const sp0 = SPACING[tl] * (0.85 + 0.4 * (1 - S.wealth));
-  const grow = (from, heading, cls, maxLen, parent, built) => {
+  const loose = tl <= 2 ? 1 : 0.15; // how far a side street strays from square to the one it leaves
+  const grow = (from, heading, cls, maxLen, parent, built, through = false) => { // `through`: an avenue crosses what it meets
     if (isWater(from[0], from[1])) return null; // nothing branches off in mid-bridge
     const w = ROAD_WIDTH[tl] * (cls === 2 ? 1 : 0.62), pts = [[from[0], from[1]]], step = cs * 1.15;
-    let [x, y] = from, dir = heading, len = 0;
-    const wobble = planned ? 0.02 : tl <= 2 ? 0.2 : 0.1;
+    let [x, y] = from, dir = heading, len = 0, beside = 0;
+    const wobble = planned ? 0.02 : tl <= 2 ? 0.2 : 0.045; // modern streets are surveyed even where growth was piecemeal
     while (len < maxLen) {
       dir += noise.noise(x / (sp0 * 1.4) + parent * 7, y / (sp0 * 1.4), 6.1) * wobble * 2;
       const nx = x + Math.cos(dir) * step, ny = y + Math.sin(dir) * step;
       if (nx < cs * 2 || ny < cs * 2 || nx > width - cs * 2 || ny > height - cs * 2 || isWater(nx, ny) || isReserved(nx, ny) || !inBuilt(nx, ny)) break;
       if (slopeHere(nx, ny) > buildableSlope * 1.4) break;
-      if (len > sp0 * 0.35 && nearStreet(nx, ny, cs * 1.6)) { pts.push([nx, ny]); break; }
+      if (!through && len > sp0 * 0.35 && nearStreet(nx, ny, cs * 1.6)) { pts.push([nx, ny]); break; }
+      // a street running close beside another serves no ground the other does not: stop before building it
+      if (!through && len > sp0 * 0.3) {
+        const ox = -Math.sin(dir) * sp0 * 0.36, oy = Math.cos(dir) * sp0 * 0.36;
+        beside = nearStreet(nx + ox, ny + oy, cs) || nearStreet(nx - ox, ny - oy, cs) ? beside + step : 0;
+        if (beside > sp0 * 0.3) return null;
+      }
       x = nx; y = ny; len += step;
       if (pts.length === 1 || len % (step * 3) < step) pts.push([x, y]);
     }
@@ -208,11 +216,32 @@ export function generatePlan(S, ctx) {
     }
     return out;
   };
+  // a town of any size is given its bones before its side streets: from the founding point an avenue runs each way no road
+  // already goes (straight on, and across), so growth has through streets to hang from
   const gen1 = [];
-  for (const m of [...mains, ...access]) {
+  const avenues = [];
+  if (R > sp0 * 3 && exits.length) {
+    const taken = exits.map(([x, y]) => Math.atan2(y, x)), apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    for (const turn of [Math.PI, Math.PI / 2, -Math.PI / 2]) {
+      const a = taken[0] + turn;
+      if (taken.some((b) => apart(a, b) < 0.9)) continue;
+      const st = grow([plan.core.x, plan.core.y], a, 2, R * 0.95, -1, undefined, true);
+      if (st) { avenues.push(st); taken.push(a); }
+    }
+    // and a large one gets cross avenues at a regular interval along its high street, so its quarters are laid out between them
+    let walked = 0;
+    for (const p of along(mains[0], sp0)) {
+      if (!inBuilt(p.x, p.y) || Math.hypot(p.x - plan.core.x, p.y - plan.core.y) < sp0 * 2 || ++walked % 3) continue;
+      for (const side of [1, -1]) {
+        const st = grow([p.x, p.y], p.ang + (side * Math.PI) / 2, 2, R * 0.8, mains[0].id, undefined, true);
+        if (st) avenues.push(st);
+      }
+    }
+  }
+  for (const m of [...mains, ...access, ...avenues]) {
     for (const p of along(m, sp0)) {
       for (const side of [1, -1]) {
-        const a = p.ang + side * Math.PI / 2 + (planned ? 0 : (rng.next() - 0.5) * 0.5), dist = Math.hypot(p.x - plan.core.x, p.y - plan.core.y);
+        const a = p.ang + side * Math.PI / 2 + (planned ? 0 : (rng.next() - 0.5) * 0.5 * loose), dist = Math.hypot(p.x - plan.core.x, p.y - plan.core.y);
         if (!inBuilt(p.x, p.y) || (dist > R * 0.9 && rng.chance(0.4))) continue;
         const st = grow([p.x, p.y], a, 2, sp0 * (1.6 + rng.next() * 2.4) * (planned ? 1.8 : 1), m.id);
         if (st) gen1.push(st);
@@ -224,7 +253,7 @@ export function generatePlan(S, ctx) {
       if (!inBuilt(p.x, p.y)) continue;
       for (const side of [1, -1]) {
         if (rng.chance(0.28)) continue;
-        const a = p.ang + side * Math.PI / 2 + (planned ? 0 : (rng.next() - 0.5) * 0.4);
+        const a = p.ang + side * Math.PI / 2 + (planned ? 0 : (rng.next() - 0.5) * 0.4 * loose);
         grow([p.x, p.y], a, 1, sp0 * (0.9 + rng.next() * 1.4), st.id);
       }
     }
@@ -253,6 +282,8 @@ export function generatePlan(S, ctx) {
   }
   // the town fills out: wherever ground inside the built area is still far from any street, a street grows toward it
   const spacingCells = Math.max(2, sp0 / grid.d);
+  // laid-out and modern streets keep square to the high street, whichever way that runs
+  const base = exits.length ? Math.atan2(exits[0][1], exits[0][0]) : 0, square = (a) => base + Math.round((a - base) / (Math.PI / 2)) * (Math.PI / 2);
   for (let round = 0; round < 14; round++) {
     const { dist, from } = grid.distanceField((i) => street[i] > 0);
     const gaps = [];
@@ -268,7 +299,7 @@ export function generatePlan(S, ctx) {
       const gx = grid.x[i], gy = grid.y[i], sx = grid.x[from[i]], sy = grid.y[from[i]];
       if (nearStreet(gx, gy, sp0 * 0.55)) continue;
       const ang = Math.atan2(gy - sy, gx - sx) + (rng.next() - 0.5) * (planned ? 0 : 0.5);
-      const st = grow([sx, sy], planned ? Math.round(ang / (Math.PI / 2)) * (Math.PI / 2) : ang, 1 + (dist[i] > spacingCells * 2 ? 1 : 0), Math.hypot(gx - sx, gy - sy) * 1.4 + sp0, -1, S.founded + S.age * (0.25 + 0.7 * rng.next()));
+      const st = grow([sx, sy], planned || tl >= 3 ? square(ang) : ang, 1 + (dist[i] > spacingCells * 2 ? 1 : 0), Math.hypot(gx - sx, gy - sy) * 1.4 + sp0, -1, S.founded + S.age * (0.25 + 0.7 * rng.next()));
       if (st) made++;
     }
     if (!made) break;
@@ -340,7 +371,10 @@ export function generatePlan(S, ctx) {
     b.name = `${dd.name} ${b.id}`;
   }
   // people live somewhere: if every block came out open (the market, or ground judged too steep), the others are built on
-  if (blocks.every((b) => b.open)) for (const b of blocks) if (b !== marketBlock) b.open = false;
+  if (blocks.every((b) => b.open)) {
+    for (const b of blocks) if (b !== marketBlock) b.open = false;
+    if (blocks.length === 1) { marketBlock.open = false; marketBlock.use = 'Mixed'; } // one block is all there is: the market is the street in front of the houses
+  }
   plan.blocks = blocks;
   plan.districtSeeds = seeds.map((sd) => ({ x: sd.x, y: sd.y, district: sd.district }));
 
@@ -349,13 +383,17 @@ export function generatePlan(S, ctx) {
   // the sites' own buildings go in first, so everything else is placed around them
   const occ = new Occupancy();
   for (const s of sites) occ.add(s.buildings.flatMap((b) => b.parts));
-  let index = null;
+  let index = null, placedOnGraph = false;
   if (graph) {
     index = new StreetIndex(graph);
     const placed = lotsAndBuildings(plan, S, { blocks, streets, index, rng, tl, materials: MATERIALS[clamp(tl + 1, 0, 5)], water: (x, y) => isWater(x, y), sites, occ });
     plan.buildings = placed.buildings; plan.lots = placed.lots;
     plan.graphStats = { nodes: graph.nodes.length, edges: graph.edges.length, junctions: graph.junctions, faces: graph.faces.length };
-  } else {
+    placedOnGraph = placed.buildings.length > 0;
+  }
+  // a hamlet's few street faces may have no room for a single lot: its houses then stand along the streets on the raster
+  if (!placedOnGraph) {
+    if (graph) { index = null; plan.method = 'raster'; }
     plan.buildings = tidyRaster(placeBuildings(plan, S, blocks, districts, { street, blockId, water, grid, tl, rng }), { street, water, sites, occ, grid, blockId });
     plan.lots = cutLots(plan, S, rng);
   }
@@ -442,6 +480,18 @@ function inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R }) {
 
 /* ---------- search and geometry ---------- */
 
+/** The point of the nearest road to a place, in metres, or null where there is no road. */
+function nearestOnRoads([x, y], streets) {
+  let best = null, bd = Infinity;
+  for (const st of streets) for (let i = 1; i < st.pts.length; i++) {
+    const [ax, ay] = st.pts[i - 1], [bx, by] = st.pts[i], dx = bx - ax, dy = by - ay;
+    const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    const px = ax + dx * t, py = ay + dy * t, d = Math.hypot(x - px, y - py);
+    if (d < bd) { bd = d; best = [px, py]; }
+  }
+  return best;
+}
+
 function nearestLand(grid, from, water) {
   let best = null, bd = (grid.cs * 90) ** 2;
   for (let i = 0; i < grid.n; i++) {
@@ -472,7 +522,7 @@ function graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, m
   const ring = { id: streets.length, pts: [], width: 0.6, cls: 0, virtual: true, built: S.founded };
   for (let k = 0; k <= 96; k++) { const a = (k / 96) * Math.PI * 2, r = edgeR(a); ring.pts.push([plan.core.x + Math.cos(a) * r, plan.core.y + Math.sin(a) * r]); }
   ring.pts[96] = ring.pts[0];
-  const { width, height } = plan, cs = grid.cs, graph = buildStreetGraph([...streets, ring], { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4) });
+  const { width, height } = plan, cs = grid.cs, graph = buildStreetGraph([...streets, ring], { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4), wet: (x, y) => water[grid.near(x, y)] > 0 });
   // ground that is water or a reserved precinct cannot take blocks
   const isWater = (x, y) => { const i = grid.at(x, y); return i < 0 || water[i] > 0 || reserved[i] > 0; };
   const slopeAt = (x, y) => slope[grid.near(x, y)];

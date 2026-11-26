@@ -22,6 +22,9 @@ function insolation(lat, decl) {
   return Math.max(0, (h0 * Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.sin(h0)) / Math.PI);
 }
 
+/** Cooling with height, degrees per kilometre. */
+export const lapseRate = (P) => (P.pressure < 0.05 ? 0 : 6.2 * clamp(P.pressure, 0.3, 1.6) ** 0.35);
+
 const qsat = (T) => Math.exp(0.066 * (clamp(T, -60, 60) - 28));
 
 /**
@@ -107,7 +110,7 @@ export function runClimate(W, P, opts = {}) {
   let gm = 0;
   for (const m of months) for (let c = 0; c < N; c++) gm += (T[m * N + c] * g.area[c]) / g.totalArea / months.length;
   const shift = targetMean - gm;
-  const lapse = airless ? 0 : 6.2 * clamp(P.pressure, 0.3, 1.6) ** 0.35;
+  const lapse = lapseRate(P);
 
   // boundary currents: warm poleward flow along western ocean margins, cold equatorward flow along eastern ones
   const sstAnom = new Float32Array(N);

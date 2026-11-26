@@ -61,11 +61,12 @@ export function initWorldView() {
 
 /** Plans for towns being zoomed in on: built one at a time between frames and cached per simulated world. */
 const planCache = new WeakMap(), planPending = new Set();
-function getTown(id) {
+function getTown(id, build = true) {
   const W = map?.W;
   if (!W) return null;
   const m = planCache.get(W) ?? planCache.set(W, new Map()).get(W);
   if (m.has(id)) return m.get(id);
+  if (!build) return null;
   const key = `${app.worldId}#${id}`;
   if (!planPending.has(key)) {
     planPending.add(key);

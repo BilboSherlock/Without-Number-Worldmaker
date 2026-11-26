@@ -63,6 +63,13 @@ export function nameFeatures(W, P, rng) {
     for (const r of comps) features.push({ type, name: `${lang.name()} ${rng.pick(words)}`, cell: centreOf(r.cells), area: r.area });
   }
   W.plates.forEach((p) => { p.name = `${lang.name()} Plate`; });
+  // the works of the planet's past, where they still stand on land
+  const works = { 'flood basalt': ['Plateau', ['Traps', 'Steps', 'Plateau']], rift: ['Rift', ['Rift', 'Scar', 'Graben']], 'table mountain': ['Table mountain', ['Table', 'Mesa', 'Tepui']], spire: ['Spire', ['Spire', 'Needle', 'Tower']], pit: ['Pit', ['Pit', 'Maw', 'Hollow']] };
+  for (const f of W.landforms ?? []) {
+    if (P.hasOceans && W.elev[f.cell] <= 0) continue;
+    const [type, words] = works[f.kind];
+    features.push({ type, name: `${lang.name()} ${rng.pick(words)}`, cell: f.cell, area: Math.PI * f.radius ** 2 });
+  }
   W.features = features;
 }
 

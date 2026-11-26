@@ -53,3 +53,20 @@ test('the interpolation stencil is exact at centres and its weights sum to one',
   }
   assert.ok(Math.abs(g.sample(field, 0.7, -2.1) - llToVec(0.7, -2.1)[1]) < 0.01);
 });
+
+test('every hex in view is found, on every face of the planet', async () => {
+  const { eachVisibleHex } = await import('../src/render/surface-render.js');
+  const W = { grid: { R: 6371 } };
+  for (const [lat, lon] of [[0.1, 0.2], [0.9, 2.5], [-0.7, -1.9], [-1.3, 0.4], [0.4, -2.8]]) {
+    const centre = llToVec(lat, lon), mpp = 50;
+    // a flat view about the centre, 600 by 600 pixels
+    const proj = {
+      width: 600, height: 600, mpp, centre,
+      project: (v) => [300 + (Math.atan2(v[2], v[0]) - lon) * Math.cos(lat) * 6371000 / mpp, 300 - (Math.asin(v[1]) - lat) * 6371000 / mpp, true],
+    };
+    let inside = 0;
+    eachVisibleHex(W, proj, 13, 5000, (a, x, y) => { if (x >= 0 && y >= 0 && x < 600 && y < 600) inside++; });
+    const spacing = Math.sqrt((4 * Math.PI * 6371000 ** 2) / (10 * 4 ** 13 + 2)) / mpp, expected = (600 * 600) / spacing ** 2;
+    assert.ok(inside > expected * 0.6, `${inside} hexes found of about ${Math.round(expected)} at ${lat}, ${lon}`);
+  }
+});

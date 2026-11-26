@@ -69,6 +69,7 @@ export function runErosion(W, P) {
   const isSink = sinkTest(W, P);
   const K = 0.0042 * P.erosionStrength, m = 0.5;
   const cold = W.tempAnn; // present once the climate has run (coupled pass)
+  const hard = W.hard; // rock resistance 0..1 from tectonics: hard rock holds ridges up, soft rock opens into basins
   let route = null;
   for (let it = 0; it < iters; it++) {
     if (!route || it % 3 === 0) route = priorityFlood(g, h, isSink); // the routing is stable for a few steps
@@ -87,7 +88,7 @@ export function runErosion(W, P) {
       const c = order[i], r = recv[c];
       if (r < 0 || h[c] <= 0) continue;
       if (h[c] <= h[r]) continue; // a lake bed or a flat: nothing to cut
-      const F = (K * A[c] ** m) / Math.max(link[c], 1);
+      const F = (K * (hard ? 1.7 - 1.4 * hard[c] : 1) * A[c] ** m) / Math.max(link[c], 1);
       const hn = (h[c] + F * h[r]) / (1 + F);
       eroded[c] = (h[c] - hn) * g.area[c];
       h[c] = hn;

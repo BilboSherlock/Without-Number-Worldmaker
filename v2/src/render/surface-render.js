@@ -17,47 +17,58 @@ const HEIGHT = ramp([[-8000, '#0b2447'], [-800, '#2b7ab5'], [0, '#bfe1b0'], [60,
 export const DETAIL_LAYERS = new Set(['satellite', 'elevation', 'cover']);
 
 /**
- * Renders the ground of one view progressively (coarse first), a few milliseconds at a time so the page stays responsive.
+ * Renders the ground of a view progressively (coarse first), a few milliseconds at a time so the page stays responsive.
+ *
+ * The picture never goes away while a better one is made: the last finished picture is kept and redrawn where its ground now
+ * lies in the view (shifted and scaled), and the new one takes its place only when it is complete. Until then whichever of
+ * the two is finer is on top.
+ *
+ * A projection may carry `kx`, `ky` (pixels per radian east and north) when the two differ; otherwise `mpp` gives the scale.
  */
 export class GroundRenderer {
   constructor(onFrame) {
     this.onFrame = onFrame;
-    this.canvas = document.createElement('canvas');
-    this.ctx = this.canvas.getContext('2d');
-    this.key = null; this.ready = false; this.timer = 0;
+    this.key = null; this.timer = 0;
+    this.done = null; this.partial = null;
   }
 
-  cancel() { clearTimeout(this.timer); this.key = null; this.ready = false; }
+  /** Stop and forget every picture. */
+  cancel() { clearTimeout(this.timer); this.key = null; this.done = null; this.partial = null; }
 
   /** Ask for the view identified by `key`; does nothing if it is already drawn or being drawn. */
   request(key, W, proj, layerId, month) {
     if (this.key === key) return;
     clearTimeout(this.timer);
-    this.key = key; this.ready = false;
-    const job = this.#job(W, proj, layerId, month);
+    this.key = key;
+    const tag = { W, layerId, month, flat: !!proj.kx };
+    if (!same(this.done?.tag, tag)) this.done = null;
+    if (!same(this.partial?.tag, tag)) this.partial = null;
+    const job = this.#job(W, proj, layerId, month, tag);
     const run = () => {
       const until = performance.now() + 24;
       let step;
       do step = job.next(); while (!step.done && !step.value && performance.now() < until);
-      if (step.value) { this.ready = true; this.onFrame(); }
+      if (step.value) this.onFrame();
       if (!step.done) this.timer = setTimeout(run, 0);
     };
     this.timer = setTimeout(run, 0);
   }
 
   /** Yields false between rows and true each time a whole pass has been put on the canvas. */
-  *#job(W, proj, layerId, month) {
+  *#job(W, proj, layerId, month, tag) {
     const surface = surfaceOf(W), cover = coverOf(W), noise = surface.noise;
     const base = layerColors(W, layerById('satellite'), month), tmp = {};
+    // a margin round the view, so that a short pan stays covered
+    const mx = Math.round(proj.width * MARGIN), my = Math.round(proj.height * MARGIN);
+    // the cover classes are those of the finest pass in every pass, so patches of vegetation do not move as it sharpens
+    const level = levelForKm((Math.max(1, proj.mpp * 2) * 3) / 1000, W.grid.R), classed = level >= cover.base && layerId !== 'elevation';
+    const hexRad = spacingKm(level, W.grid.R) / W.grid.R;
     for (const step of [9, 4, 2]) {
-      const w = Math.ceil(proj.width / step), h = Math.ceil(proj.height / step), res = Math.max(1, proj.mpp * step);
+      const w = Math.ceil((proj.width + 2 * mx) / step), h = Math.ceil((proj.height + 2 * my) / step), res = Math.max(1, proj.mpp * step);
       const z = new Float32Array(w * h), kind = new Uint8Array(w * h), px = new Uint8ClampedArray(w * h * 4);
-      // hexes about three samples across: finer would not be seen
-      const level = levelForKm((res * 3) / 1000, W.grid.R), classed = level >= cover.base && layerId !== 'elevation';
-      const hexRad = spacingKm(level, W.grid.R) / W.grid.R;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const p = proj.unproject((x + 0.5) * step, (y + 0.5) * step), i = y * w + x, o = i * 4;
+          const p = proj.unproject((x + 0.5) * step - mx, (y + 0.5) * step - my), i = y * w + x, o = i * 4;
           if (!p) { kind[i] = 255; continue; }
           const s = surface.sample(p, res, tmp);
           z[i] = s.water ? s.level : s.z; kind[i] = s.water;
@@ -102,19 +113,35 @@ export class GroundRenderer {
           px[o] *= sh; px[o + 1] *= sh; px[o + 2] *= sh;
         }
       }
-      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
-      this.ctx.putImageData(new ImageData(px, w, h), 0, 0);
-      this.scale = step;
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+      const frame = { canvas, step, tag, mx, my, width: proj.width, height: proj.height, centre: proj.centre, mpp: proj.mpp, kx: proj.kx, ky: proj.ky };
+      if (step === 2) { this.done = frame; this.partial = null; } else this.partial = frame;
       yield true;
     }
   }
 
-  draw(ctx) {
-    if (!this.ready) return;
+  /** Draw what there is of this view's ground, each picture placed where its ground now lies. */
+  draw(ctx, proj, layerId, month, alpha = 1) {
+    const tag = { W: this.done?.tag.W ?? this.partial?.tag.W, layerId, month, flat: !!proj.kx };
+    // coarser first, so the finer picture lies on top wherever it reaches
+    const frames = [this.done, this.partial].filter((f) => f && same(f.tag, tag)).sort((a, b) => b.mpp * b.step - a.mpp * a.step);
+    ctx.save();
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.canvas, 0, 0, this.canvas.width * this.scale, this.canvas.height * this.scale);
+    ctx.globalAlpha = alpha;
+    for (const f of frames) {
+      const [x, y, visible] = proj.project(f.centre);
+      if (!visible) continue;
+      const sx = proj.kx ? proj.kx / f.kx : f.mpp / proj.mpp, sy = proj.ky ? proj.ky / f.ky : f.mpp / proj.mpp;
+      ctx.drawImage(f.canvas, x - (f.width / 2 + f.mx) * sx, y - (f.height / 2 + f.my) * sy, f.canvas.width * f.step * sx, f.canvas.height * f.step * sy);
+    }
+    ctx.restore();
   }
 }
+
+const MARGIN = 0.12;
+const same = (a, b) => !!a && a.W === b.W && a.layerId === b.layerId && a.month === b.month && a.flat === b.flat;
 
 /** The angular radius (cosine) of the view, for culling. */
 function viewCos(proj, W, margin = 0) {
@@ -159,17 +186,22 @@ export function drawLines(ctx, W, proj, kind, dpr) {
   ctx.setLineDash([]);
 }
 
-/** Trees, shrubs and boulders at true size, once a metre or so spans a pixel. */
-export function drawObjects(ctx, W, proj) {
+/**
+ * Trees, shrubs and boulders at true size, once a metre or so spans a pixel. Finding them is the costly part: pass a `cache`
+ * object and set `still` false while the view moves, and the ones last found are drawn where they stand.
+ */
+export function drawObjects(ctx, W, proj, cache = {}, still = true) {
   if (proj.mpp > 1.3) return 0;
   const cover = coverOf(W), level = cover.objectLevel, k = 1 / proj.mpp;
   let n = 0;
-  const found = [];
-  eachVisibleHex(W, proj, level, 20000, (a) => {
-    const o = cover.objectIn(level, a, neighboursOf(a));
-    if (o) found.push(o);
-  });
-  for (const o of found) {
+  if (still || cache.W !== W) {
+    cache.W = W; cache.found = [];
+    if (still) eachVisibleHex(W, proj, level, 20000, (a) => {
+      const o = cover.objectIn(level, a, neighboursOf(a));
+      if (o) cache.found.push(o);
+    });
+  }
+  for (const o of cache.found) {
     const [x, y, vis] = proj.project(o.p);
     if (!vis) continue;
     const r = o.radius * k;
@@ -188,13 +220,14 @@ export const hexLevelFor = (W, proj, px) => levelForKm((px * proj.mpp) / 1000, W
 export function eachVisibleHex(W, proj, level, limit, visit) {
   const start = addressOf(level, proj.centre[0], proj.centre[1], proj.centre[2]);
   const pad = (spacingKm(level, W.grid.R) * 1000) / proj.mpp;
-  const seen = new Set([start.face * 2 ** 50 + start.i * 2 ** 25 + start.j]), queue = [start];
+  // a text key: face, i and j packed into one number would lose the low bits on the later faces and skip hexes
+  const keyOf = (a) => `${a.face},${a.i},${a.j}`, seen = new Set([keyOf(start)]), queue = [start];
   for (let q = 0; q < queue.length && q < limit; q++) {
     const a = queue[q], v = latticeVec(level, a.face, a.i, a.j), [x, y, vis] = proj.project(v);
     if (q > 0 && (!vis || x < -pad || y < -pad || x > proj.width + pad || y > proj.height + pad)) continue;
     visit(a, x, y);
     for (const b of neighboursOf(a)) {
-      const key = b.face * 2 ** 50 + b.i * 2 ** 25 + b.j;
+      const key = keyOf(b);
       if (!seen.has(key)) { seen.add(key); queue.push(b); }
     }
   }
@@ -221,13 +254,17 @@ export function hexPath(ctx, proj, a) {
 export function drawHexGrid(ctx, W, proj, dpr, level = hexLevelFor(W, proj, 34 * dpr)) {
   level = clamp(level, 2, MAX_LEVEL);
   const px = (spacingKm(level, W.grid.R) * 1000) / proj.mpp, labels = [];
-  ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = dpr * 0.7;
-  ctx.beginPath();
-  eachVisibleHex(W, proj, level, 5000, (a, x, y) => {
-    hexPath(ctx, proj, a);
-    if (px > 96 * dpr) labels.push([formatAddress(a), x, y]);
-  });
-  ctx.stroke();
+  // as the zoom brings in a finer level, it fades in while the coarser one fades out
+  const fine = level > 2 ? smoothstep(34 * dpr, 52 * dpr, px) : 1;
+  const outline = (l, strength, visit) => {
+    if (strength < 0.02) return;
+    ctx.strokeStyle = `rgba(255,255,255,${(0.2 * strength).toFixed(3)})`; ctx.lineWidth = dpr * 0.7;
+    ctx.beginPath();
+    eachVisibleHex(W, proj, l, 5000, (a, x, y) => { hexPath(ctx, proj, a); visit?.(a, x, y); });
+    ctx.stroke();
+  };
+  outline(level - 1, 1 - fine);
+  outline(level, fine, (a, x, y) => { if (px > 96 * dpr) labels.push([formatAddress(a), x, y]); });
   if (labels.length) {
     ctx.save();
     ctx.font = `${Math.round(9.5 * dpr)}px ui-monospace, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

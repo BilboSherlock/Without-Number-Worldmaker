@@ -10,7 +10,10 @@
  *  - Airport: a runway with parallel taxiway, apron, terminal and hangars, aligned to the prevailing wind.
  *  - Rail station: tracks and platforms along the rail line, a station hall, goods shed and engine shed.
  */
-import { clamp } from '../kernel/math.js';
+import { surfaceOf } from '../surface/field.js';
+import { townVector } from '../surface/siting.js';
+import { navigableWidth } from '../network/geometry.js';
+import { clamp, lerp } from '../kernel/math.js';
 import { railHeadingAt } from '../network/clip.js';
 import { pointInPoly, bbox } from './geom.js';
 import { corners, obbOverlap } from './buildings.js';
@@ -25,12 +28,25 @@ export function rectPoly(cx, cy, a, w, h) {
 
 /** What a quay needs: length along the shore and depth of yard behind it, by technology and traffic. */
 export function portDims(tl, pop, river) {
-  let L = tl <= 1 ? clamp(40 + 6 * Math.sqrt(pop), 50, 220) : tl === 2 ? clamp(100 + 8 * Math.sqrt(pop), 140, 900) : clamp(60 + 6 * Math.sqrt(pop), 90, 2200);
-  let D = tl <= 1 ? clamp(35 + L * 0.15, 40, 70) : tl === 2 ? clamp(80 + L * 0.12, 100, 190) : clamp(100 + L * 0.13, 130, 460);
-  if (river) L = Math.min(L, 160 + 3 * Math.sqrt(pop));
+  // the quay a town needs is set by the cargo it moves: tonnes a head a year, the share that goes by water, and what a metre
+  // of quay can handle with the gear of the age. So length grows in proportion to population.
+  const t = clamp(Math.floor(tl), 0, 4);
+  const tonnes = pop * [0.3, 0.8, 3, 8, 12][t] * (river ? 0.25 : 0.5);
+  let L = clamp(tonnes / [150, 250, 600, 1500, 2500][t], [20, 30, 40, 60, 60][t], river ? [160, 220, 500, 900, 900][t] : [220, 300, 900, 2200, 2200][t]);
+  let D = t <= 1 ? clamp(30 + L * 0.2, 28, 70) : t === 2 ? clamp(60 + L * 0.12, 60, 190) : clamp(100 + L * 0.15, 100, 460);
   // a port never swallows its town: cap it at about an eighth of the built area, scaling quay and yard together
   const cap = (pop / DENSITY[tl]) * 0.125, f = Math.min(1, Math.sqrt(cap / (L * D)));
-  return { L: Math.max(36, L * f), D: Math.max(28, D * f) };
+  return { L: Math.max(20, L * f), D: Math.max(20, D * f) };
+}
+
+/** The width of the river a town stands on, metres: the planet's own, or for invented ground the one the plan will draw. */
+export function townRiverWidth(S, ctx) {
+  const { W, town } = ctx;
+  if (W && town) {
+    const hit = surfaceOf(W).nearestLine('river', townVector(W, town), 2500, 20);
+    return hit ? lerp(hit.seg.wa, hit.seg.wb, hit.t) : 0;
+  }
+  return S.site === 'River' ? clamp(Math.min(Math.sqrt(S.pop / DENSITY[clamp(Math.floor(+ctx.world?.tech || 0), 0, 4)] / Math.PI), 1500) * 0.06, 10, 160) : 0;
 }
 
 /** A landing field: pads on a 150 m pitch, a terminal strip, hangars and tanks. Shrinks the pad count to fit `maxSide`. */
@@ -50,7 +66,9 @@ export function siteNeeds(S, ctx, tl) {
   const pop = S.pop, roles = ctx.town?.roles ?? [], keys = new Set((S.facilities ?? []).map((f) => f.key));
   if (S.form !== 'terrain') return needs;
   const waterTown = keys.has('docks') || keys.has('port') || roles.includes('major port') || ((S.site === 'Coastal' || S.site === 'Island' || S.site === 'River') && pop >= 300);
-  if (waterTown) needs.push({ type: 'port', extent: portDims(tl, pop, S.site === 'River').L });
+  // on a river alone, only one wide enough for the age's vessels gets a port
+  const onSea = S.site === 'Coastal' || S.site === 'Island' || !!ctx.town?.coastal;
+  if (waterTown && (onSea || townRiverWidth(S, ctx) >= navigableWidth(tl))) needs.push({ type: 'port', extent: portDims(tl, pop, !onSea).L });
   if (roles.includes('starport') || keys.has('pad')) { const d = starportDims(pop); needs.push({ type: 'starport', extent: Math.max(d.fw, d.fd) }); }
   else if (tl >= 3 && S.tier >= 3 && pop > 30000) needs.push({ type: 'airport', extent: clamp(1100 + 300 * Math.log10(pop / 3e4), 1100, 2400) + 160 });
   if (tl >= 2 && pop >= 150 && (railHeading(ctx) || (S.tier >= 3 && pop > 15000))) needs.push({ type: 'rail', extent: 500 });
@@ -135,7 +153,16 @@ export function planSites(plan, S, o) {
       n++; sl += slopeAt(x, y);
       if (waterAt(x, y) || reservedAt(x, y) || !inFrame(x, y, cs * 3)) bad++;
     }
-    return n > 4 && bad === 0 && sl / n <= maxSlope;
+    if (!(n > 4 && bad === 0 && sl / n <= maxSlope)) return false;
+    // the samples can step over a stream, so every hex under the site is looked at: no site is laid across a river, and only
+    // a scrap of other water (a marsh pool, a notch of shore) may be filled in for one
+    let hexes = 0, pools = 0, river = false;
+    grid.box(x0, y0, x1, y1, (i) => {
+      if (river || !pointInPoly(grid.x[i], grid.y[i], poly)) return;
+      hexes++;
+      if (water[i] === 2) river = true; else if (water[i]) pools++;
+    });
+    return !river && pools <= hexes * 0.06;
   };
   const built = (f) => Math.round(S.founded + S.age * f);
 
@@ -184,7 +211,11 @@ function planPort(plan, S, o) {
   const shore = [], wetCell = (j) => water[j] > 0;
   for (let i = 0; i < grid.n; i++) if (!water[i] && grid.interior(i) && grid.touches(i, wetCell)) shore.push(i);
   if (!shore.length) return null;
-  const river = shore.some((i) => water[i] === 2 || grid.touches(i, (j) => water[j] === 2)) && !shore.some((i) => grid.touches(i, (j) => water[j] === 1));
+  // where there is sea or lake shore the port is on it; a river is used only where there is nothing else and it is navigable
+  const open = shore.filter((i) => grid.touches(i, (j) => water[j] === 1) && !grid.touches(i, (j) => water[j] === 2));
+  const river = !open.length;
+  if (river && townRiverWidth(S, o.ctx) < navigableWidth(tl)) return null;
+  const berths = river ? shore : open;
   const { L: Lr, D } = portDims(tl, pop, river);
   // The quay is a straight edge laid along the shore, and the harbour is graded to fit it: the berth in front is dredged, the yard
   // behind reclaimed, as real harbours are. So what matters in choosing the place is how much dry land lies behind a stretch of
@@ -203,8 +234,21 @@ function planPort(plan, S, o) {
     }
     return { land: land / nl, sea: sea / ns };
   };
+  // A quay is straight and a river is not: along a river the bank must really run straight for the quay's length, or building
+  // it would fill the channel in. Found by feeling for the water's edge at points along it.
+  const straightBank = (px, py, tx, ty, ox, oy, len) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i <= 12; i++) {
+      const u = -len / 2 + (len * i) / 12;
+      let v = -cs * 4;
+      while (v <= cs * 4 && !waterAt(px + tx * u + ox * v, py + ty * u + oy * v)) v += cs / 2;
+      if (v > cs * 4) return false;
+      lo = Math.min(lo, v); hi = Math.max(hi, v);
+    }
+    return hi - lo <= Math.max(cs * 2.5, 30);
+  };
   let best = null;
-  for (const at of shore.filter((_, i) => i % 3 === 0)) {
+  for (const at of berths.filter((_, i) => i % 3 === 0)) {
     const px = grid.x[at], py = grid.y[at];
     // outward (toward the water) direction from the water hexes within a few cells
     let ox = 0, oy = 0;
@@ -213,12 +257,13 @@ function planPort(plan, S, o) {
     if (ol < 1e-6) continue;
     ox /= ol; oy /= ol;
     const tx = -oy, ty = ox; // along the shore
-    for (const frac of [1, 0.7, 0.45]) {
+    for (const frac of river ? [1, 0.7, 0.45, 0.28, 0.16] : [1, 0.7, 0.45]) {
       const len = Lr * frac, dep = D * Math.max(0.7, frac);
       const rect = { x: px - ox * (dep / 2), y: py - oy * (dep / 2), w: len, h: dep, a: Math.atan2(ty, tx) };
       if (nearRect(core.x, core.y, rect, 24) || o.blocksRoad(rect)) continue; // the founding point and the roads stay out of the yard
       const { land, sea } = probe(px, py, tx, ty, ox, oy, len, dep);
       if (land < 0.62 || sea < 0.6) continue;
+      if (river && !straightBank(px, py, tx, ty, ox, oy, len)) continue;
       const dist = Math.hypot(px - core.x, py - core.y);
       const score = 0.45 * land + 0.25 * sea + 0.55 * frac + 0.25 * (1 - Math.min(1, dist / (R * 1.8)));
       if (!best || score > best.score) best = { score, cx: px, cy: py, tx, ty, ox, oy, len, dep };
@@ -309,10 +354,10 @@ function findFlat(plan, o, w, h, { prefer, minDist, maxSlope = 0.035, angleFor }
         const dir = (k / 28) * Math.PI * 2 + ring * 0.11, cx = core.x + Math.cos(dir) * dist, cy = core.y + Math.sin(dir) * dist;
         const a = angleFor ? angleFor(dir) : dir + Math.PI / 2;
         const poly = rectPoly(cx, cy, a, w, h);
-        if (!o.flatDry(poly, slopeLimit)) continue;
         const pref = prefer ? Math.cos(dir - Math.atan2(prefer[1], prefer[0])) : 0;
         const score = pref * 40 - ring * 25 + (cx > 0 && cy > 0 && cx < width && cy < height ? 0 : -999);
-        if (!best || score > best.score) best = { score, cx, cy, a, poly, dir };
+        // the ground is only examined for a spot that would be an improvement: examining it is the costly part
+        if ((!best || score > best.score) && o.flatDry(poly, slopeLimit)) best = { score, cx, cy, a, poly, dir };
       }
       if (best) break;
     }
@@ -353,7 +398,7 @@ function planAirport(plan, S, o) {
   // aligned with the prevailing wind where the planet knows it
   let windAngle = null;
   if (ctx.W && ctx.town) { const u = ctx.W.windU?.[ctx.town.cell] ?? 0, v = -(ctx.W.windV?.[ctx.town.cell] ?? 0); if (Math.hypot(u, v) > 0.05) windAngle = Math.atan2(v, u); }
-  const spot = findFlat(plan, o, L + 160, wide, { prefer: o.exits?.[1] ?? o.exits?.[0], minDist: plan.R * 1.05, maxSlope: 0.03, angleFor: (dir) => (windAngle ?? dir + Math.PI / 2) });
+  const spot = findFlat(plan, o, L + 160, wide, { prefer: o.exits?.[1] ?? o.exits?.[0], minDist: plan.R * 1.05, maxSlope: 0.03, angleFor: (dir) => { const a = windAngle ?? dir + Math.PI / 2; return Math.sin(a - dir) >= 0 ? a : a + Math.PI; } });
   if (!spot) return null;
   const { cx, cy, a } = spot, c = Math.cos(a), s = Math.sin(a), P = (u, v) => [cx + c * u - s * v, cy + s * u + c * v];
   const site = { type: 'airport', name: 'Airport', poly: positive(spot.poly), aprons: [{ poly: positive(rectPoly(...P(0, 90), a, 330, 70)), kind: 'apron' }], lines: [], buildings: [], ships: [], gate: P(0, wide / 2 + 24), roadName: 'Airport Road', center: [cx, cy], stats: { runwayM: Math.round(L), runwayWidthM: 45 } };
@@ -391,14 +436,16 @@ function planRail(plan, S, o) {
       if (spot) break;
     }
     if (spot) break;
-    for (const off of [0, 1, -1, 2, -2]) for (const dist of [0.3, 0.45, 0.6, 0.2, 0.8, 1.0, 1.3]) {
+    for (const off of [0, 1, -1, 2, -2, 3, -3, 4, -4]) for (const dist of [0.3, 0.45, 0.6, 0.2, 0.8, 1.0, 1.3, -0.4, -0.7, -1.0, 1.6]) {
       const cx = core.x + heading[0] * R * dist + nx * (pw / 2 + 26) * off, cy = core.y + heading[1] * R * dist + ny * (pw / 2 + 26) * off, poly = rectPoly(cx, cy, a, pl, pw);
       if (!spot && o.flatDry(poly, limit) && !nearRect(core.x, core.y, rectFromPoly(poly), 24)) spot = { cx, cy, poly };
     }
     if (spot) break;
   }
   if (!spot) return null;
-  const { cx, cy } = spot, angle = spot.a ?? a, c = Math.cos(angle), s = Math.sin(angle), P = (u, v) => [cx + c * u - s * v, cy + s * u + c * v];
+  const { cx, cy } = spot, line = spot.a ?? a;
+  const angle = -Math.sin(line) * (cx - core.x) + Math.cos(line) * (cy - core.y) >= 0 ? line : line + Math.PI; // the station hall faces the town
+  const c = Math.cos(angle), s = Math.sin(angle), P = (u, v) => [cx + c * u - s * v, cy + s * u + c * v];
   const site = { type: 'rail', name: tl >= 4 ? 'Maglev station' : 'Railway station', poly: positive(spot.poly), aprons: [{ poly: positive(rectPoly(cx, cy, angle, pl, pw)), kind: 'yard' }], lines: [], buildings: [], ships: [], gate: P(0, -pw / 2 - 24), roadName: 'Station Road', center: [cx, cy], stats: { tracks, platformM: platL, areaM2: Math.round(pl * pw) } };
   const piece = (u, v, w, h, use, extra = {}) => { const [x, y] = P(u, v); return { x, y, w, h, a: angle, parts: [{ x, y, w, h, a: angle, round: false }], use, storeys: extra.storeys ?? 1, built: built(0.5), mat: extra.mat ?? 'brick', shape: extra.shape ?? 'rectangle', site: 'rail', block: -1, lot: -1, district: -1 }; };
   for (let t = 0; t < tracks; t++) {

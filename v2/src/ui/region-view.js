@@ -27,6 +27,7 @@ export function regionPage(content, inspEl, e, S) {
 
   const canvas = h('canvas', { class: 'grab', style: { position: 'absolute', inset: 0, width: '100%', height: '100%' } });
   let centre = home, mpp = 0, moving = false, idle = 0, pending = false, grid = true;
+  const objects = {};
   const ground = new GroundRenderer(() => invalidate());
   const dpr = Math.min(2, window.devicePixelRatio || 1);
 
@@ -49,10 +50,9 @@ export function regionPage(content, inspEl, e, S) {
     const ctx = canvas.getContext('2d'), P = proj();
     ctx.fillStyle = '#0a0f15'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!moving) ground.request([canvas.width, canvas.height, ...centre, mpp].join(), W, P, 'satellite', -1);
-    ground.draw(ctx); // while moving, the last picture stands in
-    if (moving) { ctx.fillStyle = 'rgba(10,15,21,0.35)'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+    ground.draw(ctx, P, 'satellite', -1); // while moving, the last picture stands in
     drawLines(ctx, W, P, 'river', dpr);
-    if (!moving) drawObjects(ctx, W, P);
+    drawObjects(ctx, W, P, objects, !moving);
     drawLines(ctx, W, P, 'road', dpr);
     if (grid) drawHexGrid(ctx, W, P, dpr);
     ctx.font = `${11 * dpr}px sans-serif`; ctx.textBaseline = 'middle';
@@ -77,7 +77,7 @@ export function regionPage(content, inspEl, e, S) {
     if (canvas.width === w && canvas.height === h2 && mpp) return;
     canvas.width = w; canvas.height = h2;
     mpp ||= (RANGE * 2000) / Math.min(w, h2);
-    invalidate();
+    draw(); // resizing empties a canvas: paint before it is shown
   };
 
   const at = (ev) => {

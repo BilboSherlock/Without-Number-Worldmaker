@@ -8,6 +8,7 @@
  * worn interiors. Sea level is then chosen so the land fraction matches the world.
  */
 import { clamp, gauss, smoothstep, lerp } from '../kernel/math.js';
+import { ancientBelts, scatteredLandforms, rockHardness } from './landforms.js';
 
 export const BOUNDARY = { NONE: 0, COLLISION: 1, ARC: 2, ISLAND_ARC: 3, TRENCH: 4, RIDGE: 5, RIFT: 6, TRANSFORM: 7 };
 export const BOUNDARY_NAMES = ['none', 'collision orogen', 'continental arc', 'island arc', 'trench', 'mid-ocean ridge', 'rift', 'transform fault'];
@@ -200,6 +201,12 @@ export function runTectonics(W, P, rng, noise) {
       }
     }
   }
+
+  // the older past: worn belts, flood basalts, rifts within plates, table mountains, spires and pits
+  const crustAge = ancientBelts(g, noise, P, elev, crust, dOcean);
+  W.landforms = scatteredLandforms(g, P, rng.fork('landforms'), noise, elev, crust, volc);
+  W.crustAge = crustAge;
+  W.hard = rockHardness(g, noise, crustAge, volc);
 
   // sea level: chosen so the land fraction matches
   const landFrac = P.hasOceans ? (P.landFracTag ?? P.landFrac) : 0.62;

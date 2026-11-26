@@ -16,6 +16,7 @@ import { rollDisasters } from './hazards.js';
 import { BIOME } from '../data/earth.js';
 import { POPULATION } from '../data/swn.js';
 import { populationTarget } from './params.js';
+import { siteAdvantage, effortBetween } from './advantage.js';
 
 const DENSITY = [3, 14, 55, 140, 260, 420]; // people per km² at habitability 1, by tech level
 export const density = (tl) => { const i = Math.floor(clamp(tl, 0, 5)), f = tl - i; return lerp(DENSITY[i], DENSITY[Math.min(5, i + 1)], clamp(f, 0, 1)); };
@@ -105,7 +106,7 @@ export function runHistory(W, P, rng, noise) {
 
   /* --- candidate sites --- */
   const candScore = new Float32Array(N);
-  const riverQ = W.riverThreshold ?? Infinity;
+  const advantage = siteAdvantage(W, P);
   const depCells = new Set((W.deposits ?? []).filter((d) => d.richness > 0.5).map((d) => d.cell));
   const order = [];
   let hmax = 0;
@@ -113,9 +114,8 @@ export function runHistory(W, P, rng, noise) {
   const habFloor = Math.min(0.06, hmax * 0.18); // on a hostile world even a little habitability counts
   for (let c = 0; c < N; c++) {
     if (hab[c] < habFloor || hab[c] <= 0) continue;
-    const coast = P.hasOceans && (W.oceanDist?.[c] ?? 1e9) < 110 ? 0.35 : 0, river = (W.discharge?.[c] ?? 0) > riverQ ? 0.35 : 0;
     const flat = W.slope[c] < 0.01 ? 1 : 0.7;
-    candScore[c] = hab[c] ** 1.1 * (1 + coast + river + (depCells.has(c) ? 0.25 : 0)) * flat;
+    candScore[c] = hab[c] ** 1.1 * Math.max(0.3, 1 + advantage.score[c]) * flat;
     order.push(c);
   }
   order.sort((a, b) => candScore[b] - candScore[a]);
@@ -224,6 +224,7 @@ export function runHistory(W, P, rng, noise) {
       const c = cities[id], reach = 140 + 95 * Math.sqrt(c.total / 2000);
       K.set(id, K.get(id) + bcap[b] * dens * boost * gauss(dist[b], Math.min(950, reach) * 1.1));
     }
+    for (const c of alive) K.set(c.id, K.get(c.id) * Math.max(0.5, 1 + 0.7 * advantage.score[c.cell]));
     return K;
   };
 
@@ -273,7 +274,14 @@ export function runHistory(W, P, rng, noise) {
           if (used.has(q)) continue;
           const d = g.gc(parent.cell, q);
           if (d < 130 || d > 900 || cities.some((c) => c.alive && g.gc(c.cell, q) < 120)) continue;
-          const v = candScore[q] / (1 + d / 500) * (0.7 + 0.6 * rng.next());
+          const luck = 0.7 + 0.6 * rng.next();
+          if (candScore[q] * 1.5 * luck / (1 + d / 600) <= bestV) continue; // could not win even by the easiest way
+          const onCoast = (c) => P.hasOceans && g.neighbours(c).some((j) => W.elev[j] <= 0);
+          const effort = effortBetween(W, parent.cell, q, onCoast(parent.cell) && onCoast(q));
+          // what is already there: the river basin or the line between two towns carries traffic a lone site would not see
+          const sameRiver = W.riverOrder?.[q] > 0 && cities.some((c) => c.alive && W.riverOrder[c.cell] > 0 && W.basin[c.cell] === W.basin[q]);
+          const between = alive.some((o) => o !== parent && g.gc(parent.cell, o.cell) < 900 && d + g.gc(q, o.cell) < g.gc(parent.cell, o.cell) * 1.15);
+          const v = candScore[q] * (1 + (sameRiver ? 0.25 : 0) + (between ? 0.2 : 0)) / (1 + effort / 600) * luck;
           if (v > bestV) { bestV = v; best = q; }
         }
         if (best < 0) continue;
@@ -451,6 +459,7 @@ export function runHistory(W, P, rng, noise) {
   const tlNow = techAt(end);
   for (const c of cities) { c.pop = c.alive ? Math.min(Math.max(1, Math.floor(c.total)), Math.max(40, Math.round(c.total * urbanShare(tlNow, c.total)))) : 0; }
   aliveCities.forEach((c, i) => { c.rank = i; });
+  for (const c of aliveCities) c.advantages = advantage.why(c.cell).slice(0, 3);
   // the government the vault or a world tag names is the one in power today
   if (P.government && aliveCities.length) installGovernment(rng.fork('government'));
   assignRoles(W, P, aliveCities, polities, tlNow);

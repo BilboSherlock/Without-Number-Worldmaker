@@ -838,3 +838,7 @@ Three searches stay separate because they solve different problems:
 *Stars Without Number*, *Worlds Without Number*, *Cities Without Number*, *Distant Lights* and *Suns of Gold* are © Kevin Crawford / Sine Nomine Publishing. *The Perilous Void* is © Jason Lutes / Lampblack & Brimstone. Gleba (Calandiel) and Orogen inspired the simulation approach, and Oleg Dolya's (watabou) Medieval Fantasy City Generator inspired the city plan's wards, lots and walls; this tool contains no code from any of them.
 
 Tag names follow the books. Their procedures are implemented here as mechanics only. The cargo list, trouble entries, Perilous tables and all descriptive text are original to this tool. Population bands, capacities and simulation coefficients are this tool's estimates, not rules from the books, and the interface labels them so.
+
+## Licence
+
+GPL-3.0; see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

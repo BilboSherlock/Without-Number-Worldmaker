@@ -8,7 +8,7 @@ Plain ES modules, no build step, no dependencies. **It never writes to your vaul
 python serve.py                 # then open http://localhost:8766
 python serve.py 8800            # another port
 python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
-npm test                        # 68 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
+npm test                        # 76 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
 ```
 
 ES modules need an HTTP origin, so open the app through `serve.py` rather than from `file://`. The server listens on this machine only, serves with caching off, and gives the page a read-only window onto the vault (`/api/vault/info|stamp|bundle`). Without it, **Choose folder…** (Chrome or Edge) grants the browser read access to the vault instead.
@@ -38,6 +38,12 @@ The hexes reference the ground; they do not shape it.
 - **Trees, shrubs, reeds and boulders** appear at true size from about 1.3 m a pixel, placed by a spacing constraint, never in water or on a road.
 - **Towns** take a real spot: dry, gentle ground, on the shore if coastal, beside the river if their hex has one. The town plan samples the same surface, so its coast, river and relief are the planet's, metre for metre.
 - **One river and road network** (`src/network/`) is stored with the world and read by the maps, the surface and the town planner. A river is a hex among the 7% of land hexes carrying the most water (scaled by the river density setting). Roads are routed on hexes four levels finer than the simulation, and on about 200 m hexes near towns, with bridges, fords and ferries recorded. The planet's road is the town's main street.
+- **Which roads get built** is a matter of cost against use: first the links that join every town the land allows, then an extra link only where traffic is heavy and the way round costs at least 1.6 times a direct road. Class follows the traffic each link carries, steep ground costs more (more still for railways), later roads follow earlier ones, and no road is built that would need a sea crossing over 60 km.
+- **The planet's older past** (`world/landforms.js`): worn mountain belts inside continents, flood-basalt plateaus, rifts within plates, table mountains, spires and collapse pits, each recorded and named. Rock hardness shapes how water cuts them.
+- **Climate** is computed on level 6 at most and carried to the terrain, with the lapse rate applied from the true heights.
+- **Where towns stand** is scored on what the land gives (`world/advantage.js`): sheltered coasts, river mouths and meetings, navigable water, farmland, ore and fuel within reach, against slope and height. Better sites are settled first and grow larger; daughter towns favour places that are easy to reach, on the same river or between two older towns.
+- **Ports** are sized by the cargo their people move. A river carries one only if it is wide enough for the age's vessels (15 m at TL0, 25 m at TL1, 60 m at TL2, 90 m from TL3).
+- **In town**, a port, field or station is joined to the nearest road by a short service road, a larger town gets avenues across its high street, and modern side streets keep square to it. No site is laid across a river.
 
 Every world is simulated on level 7; there is no resolution setting.
 
@@ -107,7 +113,8 @@ Design rules the code follows:
 - **Nothing overlaps or clips.** Each building is a set of oriented rectangles (an L-shaped house, a terrace, a courtyard block, a cross-plan church, a keep with corner towers, a long hall with its chimney, a round tower) accepted only if every part lies inside its lot, on dry ground, clear of every street edge by half its width and of every transport precinct, and not overlapping any building already placed (separating-axis test over a spatial hash). A shape that fails is shrunk, then replaced by a plain rectangle, then dropped. Use follows the frontage (shops on arterials and corners, houses on side streets, warehouses by the port), and the building line follows the use (shops on the line, houses behind a yard that grows with wealth). `plan.validation` re-derives every rule from the finished plan (overlaps, water, precincts, street clearance, streets through precincts); the tests hold it at zero across 300 towns of every class, site and technology level.
 - **Ports, landing fields, runways and stations take real ground** (`settlement/sites.js`), planned before the streets so the town grows round them. A sea or river port is a straight quay on the actual shore, sized by technology and traffic and capped at an eighth of the built area (a TL1 harbour is a stage and sheds, a TL2 dock has piers, sailing ships and steamers, long warehouses and a siding, a TL3–4 terminal has gantry cranes, container stacks, transit sheds, a tank farm and container ships alongside, up to a 2 km quay); the berth is dredged and the yard reclaimed. A starport is a fenced landing field of 70 m pads on a 150 m pitch with terminal, tower, hangars and fuel tanks, sized by population; a large modern city gets an airport (a runway up to 2.4 km, taxiways, apron, terminal and hangars, aligned to the prevailing wind) and a railway town a station (tracks, platforms, hall, goods and engine sheds) on the line's heading. Each site is graded level, reserved so no street, block or house crosses it, and given a service road from its gate to the town; the frame is enlarged so the largest of them fits. Site positions on the plan are not tied to the planet's own coordinates, and ships and aircraft are drawn, not simulated.
 - Settlement notes are read for class, population, status, mood, government, site, founding, origin, seed, locks, historical events, required and excluded features, leader, map seed and simulation interval; the rest of the property schema is ignored.
-- World generation takes about 13 s, of which roads are about 4 s. Existing seeds generate differently from versions before the network rebuild.
+- World generation takes about 6 to 9 s in Node. Existing seeds generate differently from versions before the network rebuild.
+- Towns on islands or across wide water may have no road at all; sea lanes and air links serve them.
 - Roads are stored lines: they are as detailed as their routing (about 3.4 km between points in open country, 200 m near towns) and gain nothing when zoomed.
 - A town with no road on the planet, or only one, gets short local tracks that stop before the frame's edge.
 - Sea lanes, air links and in-town utilities are not part of the network.
@@ -115,3 +122,7 @@ Design rules the code follows:
 ## Credits
 
 *Stars Without Number*, *Worlds Without Number*, *Cities Without Number*, *Distant Lights* and *Suns of Gold* are © Kevin Crawford / Sine Nomine Publishing. *The Perilous Void* is © Jason Lutes / Lampblack & Brimstone. Gleba and Orogen inspired the simulation approach and Oleg Dolya's Medieval Fantasy City Generator inspired the town plan; this tool contains no code from any of them. Descriptions, tables and numeric effects are original except where a name follows a book.
+
+## Licence
+
+GPL-3.0; see [LICENSE](../LICENSE) and [NOTICE.md](../NOTICE.md).

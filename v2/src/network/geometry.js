@@ -24,5 +24,11 @@ export function cellNode(g, c, salt) {
 /** Width of a river carrying `flow` m³/s, metres. */
 export const riverWidth = (flow) => clamp(4.2 * Math.sqrt(flow), 4, 2500);
 
+/**
+ * The least width, metres, of a river that the cargo vessels of a tech level can work: room for two to pass. Boats at TL0–1,
+ * steam and motor barges at TL2, pushed barge trains and coasters from TL3. A narrower river carries no port.
+ */
+export const navigableWidth = (tl) => [15, 25, 60, 90, 90][clamp(Math.floor(tl), 0, 4)];
+
 /** Point i of an edge's packed points. */
 export const pointOf = (edge, i) => [edge.points[i * 3], edge.points[i * 3 + 1], edge.points[i * 3 + 2]];

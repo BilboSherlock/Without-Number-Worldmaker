@@ -8,7 +8,7 @@ import { Rng } from '../kernel/rng.js';
 import { Noise } from '../kernel/noise.js';
 import { runTectonics } from './tectonics.js';
 import { runErosion } from './erosion.js';
-import { runClimate } from './climate.js';
+import { runClimateFor } from './climate-coarse.js';
 import { runHydrology } from './hydrology.js';
 import { runGeology } from './geology.js';
 import { runBiomes } from './biomes.js';
@@ -62,14 +62,14 @@ export async function generateWorld(P, progress = () => {}) {
   stamp('erosion1');
   if (SP.coupled && SP.pressure >= 0.05) {
     await step('Climate (coupling pass)', 0.28);
-    runClimate(W, SP, { quick: true });
+    runClimateFor(W, SP, { quick: true });
     stamp('climate1');
     await step('Erosion (rain-weighted pass 2)', 0.4);
     runErosion(W, { ...SP, erosionIters: iters - half });
     stamp('erosion2');
   }
   await step('Climate: insolation, currents, winds, rainfall', 0.5);
-  runClimate(W, SP);
+  runClimateFor(W, SP);
   stamp('climate');
   await step('Hydrology: lakes, rivers, basins', 0.66);
   W.sediment ??= new Float32Array(W.grid.N);
