@@ -80,11 +80,3 @@ export function siteTowns(W) {
 /** A town's position as (lat, lon), radians. */
 export const townPosition = (W, town) => (Number.isFinite(town.lat) ? [town.lat, town.lon] : [W.grid.lat[town.cell], W.grid.lon[town.cell]]);
 export const townVector = (W, town) => llToVec(...townPosition(W, town));
-
-/** The heading from a town to a simulation cell, as a unit vector in plan space (x east, y south). */
-export function headingTo(W, town, cell) {
-  const p = townVector(W, town), { east, north } = tangentFrame(p), g = W.grid;
-  const d = [g.x[cell] - p[0], g.y[cell] - p[1], g.z[cell] - p[2]];
-  const x = d[0] * east[0] + d[1] * east[1] + d[2] * east[2], y = -(d[0] * north[0] + d[1] * north[1] + d[2] * north[2]), l = Math.hypot(x, y) || 1;
-  return [x / l, y / l];
-}

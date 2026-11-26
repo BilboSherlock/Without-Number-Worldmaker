@@ -11,7 +11,7 @@
  *  - Rail station: tracks and platforms along the rail line, a station hall, goods shed and engine shed.
  */
 import { clamp } from '../kernel/math.js';
-import { headingTo } from '../surface/siting.js';
+import { railHeadingAt } from '../network/clip.js';
 import { pointInPoly, bbox } from './geom.js';
 import { corners, obbOverlap } from './buildings.js';
 
@@ -57,27 +57,38 @@ export function siteNeeds(S, ctx, tl) {
   return needs;
 }
 
-/** The heading (unit vector, y south) of a railway leaving the town, from the planet's route network. */
+/** The heading (unit vector, y south) of a railway leaving the town, from the planet's road network. */
 export function railHeading(ctx) {
-  const { W, town } = ctx;
-  if (!W || !town || !W.transport) return null;
-  const c = town.cell;
-  for (const r of W.transport.roads) {
-    if (r.cls < 3) continue;
-    const i = r.path.indexOf(c);
-    if (i < 0) continue;
-    const j = r.path[i + 1] ?? r.path[i - 1];
-    if (j === undefined) continue;
-    return headingTo(W, town, j);
+  return railHeadingAt(ctx.W, ctx.town);
+}
+
+/** Does any of the roads come within `margin` metres of the rectangle? */
+function crossesRoad(roads, rect, margin) {
+  const c = Math.cos(rect.a), s = Math.sin(rect.a), hw = rect.w / 2 + margin, hh = rect.h / 2 + margin, reach = Math.hypot(hw, hh);
+  const local = ([x, y]) => [(x - rect.x) * c + (y - rect.y) * s, -(x - rect.x) * s + (y - rect.y) * c];
+  for (const road of roads) {
+    for (let i = 1; i < road.pts.length; i++) {
+      const a = road.pts[i - 1], b = road.pts[i];
+      if (Math.min(a[0], b[0]) > rect.x + reach || Math.max(a[0], b[0]) < rect.x - reach || Math.min(a[1], b[1]) > rect.y + reach || Math.max(a[1], b[1]) < rect.y - reach) continue;
+      const p = local(a), q = local(b);
+      let t0 = 0, t1 = 1;
+      for (const [d, from, half] of [[q[0] - p[0], p[0], hw], [q[1] - p[1], p[1], hh]]) {
+        if (Math.abs(d) < 1e-9) { if (Math.abs(from) > half) { t0 = 2; break; } continue; }
+        let u = (-half - from) / d, v = (half - from) / d;
+        if (u > v) [u, v] = [v, u];
+        t0 = Math.max(t0, u); t1 = Math.min(t1, v);
+      }
+      if (t0 <= t1) return true;
+    }
   }
-  return null;
+  return false;
 }
 
 /**
  * Plan the sites. Returns them with `reserved` (a raster of cells they take) so street growth, routing and block formation avoid them.
  * @param {object} plan {width,height,grid,cs,R,core,tl}
  * @param {object} S
- * @param {object} o {ctx, water, slope, buildableSlope, rng, exits, windAngle}
+ * @param {object} o {ctx, water, slope, buildableSlope, rng, exits, roads, roadWidth}: no site is placed over a road
  */
 export function planSites(plan, S, o) {
   const { width, height, grid, cs, core, tl } = plan;
@@ -88,6 +99,7 @@ export function planSites(plan, S, o) {
   const waterAt = (x, y) => { const i = grid.at(x, y); return i < 0 || water[i] > 0; };
   const slopeAt = (x, y) => slope[grid.near(x, y)];
   const reservedAt = (x, y) => { const i = grid.at(x, y); return i >= 0 && reserved[i] > 0; };
+  const blocksRoad = (rect) => crossesRoad(o.roads ?? [], rect, (o.roadWidth ?? 10) / 2 + 6);
   /** Mark the cells a precinct covers (a margin of a cell all round) and level them: a site is graded flat before it is built. */
   /** Dredge a port's berth and reclaim its yard, so the quay is a straight line on real water. */
   const grade = (site) => {
@@ -113,6 +125,7 @@ export function planSites(plan, S, o) {
   const flatDry = (poly, maxSlope) => {
     // a later site never builds over an earlier one's gate, and leaves a road's width between precincts
     const footprint = rectFromPoly(poly);
+    if (blocksRoad(footprint)) return false;
     if (sites.some((s) => nearRect(s.gate[0], s.gate[1], footprint, 24) || obbOverlap(footprint, s.rect, 28))) return false;
     const [x0, y0, x1, y1] = bbox(poly);
     let n = 0, bad = 0, sl = 0;
@@ -128,7 +141,7 @@ export function planSites(plan, S, o) {
 
   for (const need of needs) {
     let site = null;
-    if (need.type === 'port') site = planPort(plan, S, { ...o, waterAt, slopeAt, reservedAt, inFrame, flatDry, built });
+    if (need.type === 'port') site = planPort(plan, S, { ...o, waterAt, slopeAt, reservedAt, inFrame, flatDry, built, blocksRoad });
     else if (need.type === 'starport') site = planStarport(plan, S, { ...o, waterAt, reservedAt, flatDry, built });
     else if (need.type === 'airport') site = planAirport(plan, S, { ...o, waterAt, reservedAt, flatDry, built });
     else if (need.type === 'rail') site = planRail(plan, S, { ...o, waterAt, reservedAt, flatDry, built });
@@ -203,7 +216,7 @@ function planPort(plan, S, o) {
     for (const frac of [1, 0.7, 0.45]) {
       const len = Lr * frac, dep = D * Math.max(0.7, frac);
       const rect = { x: px - ox * (dep / 2), y: py - oy * (dep / 2), w: len, h: dep, a: Math.atan2(ty, tx) };
-      if (nearRect(core.x, core.y, rect, 24)) continue; // keep the founding point out of the yard
+      if (nearRect(core.x, core.y, rect, 24) || o.blocksRoad(rect)) continue; // the founding point and the roads stay out of the yard
       const { land, sea } = probe(px, py, tx, ty, ox, oy, len, dep);
       if (land < 0.62 || sea < 0.6) continue;
       const dist = Math.hypot(px - core.x, py - core.y);
@@ -360,7 +373,24 @@ function planRail(plan, S, o) {
   const tracks = clamp(Math.round(Math.log10(S.pop + 10) * 1.5) - 2, 1, 10), platL = clamp(70 + 30 * tracks, 100, tl >= 4 ? 330 : 250), pw = tracks * 6.5 + 60, pl = platL + 240;
   const nx = -Math.sin(a), ny = Math.cos(a);
   let spot = null;
+  const beside = pw / 2 + (o.roadWidth ?? 10) / 2 + 7; // centre of the yard from the running line
   for (const limit of [0.05, 0.12, 0.3]) {
+    for (const road of (o.roads ?? []).filter((r) => r.cls >= 3 && !r.invented)) {
+      for (let i = 1; i < road.pts.length && !spot; i++) {
+        const [x0, y0] = road.pts[i - 1], [x1, y1] = road.pts[i], len = Math.hypot(x1 - x0, y1 - y0);
+        for (let d = 0; d < len && !spot; d += 120) {
+          const px = x0 + ((x1 - x0) * d) / len, py = y0 + ((y1 - y0) * d) / len, away = Math.hypot(px - core.x, py - core.y);
+          if (away > R * 1.4 + pl / 2) continue;
+          const la = Math.atan2(y1 - y0, x1 - x0);
+          for (const side of [1, -1]) {
+            const cx = px - Math.sin(la) * beside * side, cy = py + Math.cos(la) * beside * side, poly = rectPoly(cx, cy, la, pl, pw);
+            if (!spot && o.flatDry(poly, limit) && !nearRect(core.x, core.y, rectFromPoly(poly), 24)) spot = { cx, cy, poly, a: la };
+          }
+        }
+      }
+      if (spot) break;
+    }
+    if (spot) break;
     for (const off of [0, 1, -1, 2, -2]) for (const dist of [0.3, 0.45, 0.6, 0.2, 0.8, 1.0, 1.3]) {
       const cx = core.x + heading[0] * R * dist + nx * (pw / 2 + 26) * off, cy = core.y + heading[1] * R * dist + ny * (pw / 2 + 26) * off, poly = rectPoly(cx, cy, a, pl, pw);
       if (!spot && o.flatDry(poly, limit) && !nearRect(core.x, core.y, rectFromPoly(poly), 24)) spot = { cx, cy, poly };
@@ -368,9 +398,9 @@ function planRail(plan, S, o) {
     if (spot) break;
   }
   if (!spot) return null;
-  const { cx, cy } = spot, c = Math.cos(a), s = Math.sin(a), P = (u, v) => [cx + c * u - s * v, cy + s * u + c * v];
-  const site = { type: 'rail', name: tl >= 4 ? 'Maglev station' : 'Railway station', poly: positive(spot.poly), aprons: [{ poly: positive(rectPoly(cx, cy, a, pl, pw)), kind: 'yard' }], lines: [], buildings: [], ships: [], gate: P(0, -pw / 2 - 24), roadName: 'Station Road', center: [cx, cy], stats: { tracks, platformM: platL, areaM2: Math.round(pl * pw) } };
-  const piece = (u, v, w, h, use, extra = {}) => { const [x, y] = P(u, v); return { x, y, w, h, a, parts: [{ x, y, w, h, a, round: false }], use, storeys: extra.storeys ?? 1, built: built(0.5), mat: extra.mat ?? 'brick', shape: extra.shape ?? 'rectangle', site: 'rail', block: -1, lot: -1, district: -1 }; };
+  const { cx, cy } = spot, angle = spot.a ?? a, c = Math.cos(angle), s = Math.sin(angle), P = (u, v) => [cx + c * u - s * v, cy + s * u + c * v];
+  const site = { type: 'rail', name: tl >= 4 ? 'Maglev station' : 'Railway station', poly: positive(spot.poly), aprons: [{ poly: positive(rectPoly(cx, cy, angle, pl, pw)), kind: 'yard' }], lines: [], buildings: [], ships: [], gate: P(0, -pw / 2 - 24), roadName: 'Station Road', center: [cx, cy], stats: { tracks, platformM: platL, areaM2: Math.round(pl * pw) } };
+  const piece = (u, v, w, h, use, extra = {}) => { const [x, y] = P(u, v); return { x, y, w, h, a: angle, parts: [{ x, y, w, h, a: angle, round: false }], use, storeys: extra.storeys ?? 1, built: built(0.5), mat: extra.mat ?? 'brick', shape: extra.shape ?? 'rectangle', site: 'rail', block: -1, lot: -1, district: -1 }; };
   for (let t = 0; t < tracks; t++) {
     const v = -pw / 2 + 36 + t * 6.5;
     const ext = 0; // the lines end at the precinct's boundary; the throat of the yard is inside it

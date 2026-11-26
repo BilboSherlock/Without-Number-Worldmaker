@@ -14,8 +14,6 @@ import { generateSettlement } from '../src/settlement/generate.js';
 import { generatePlan } from '../src/settlement/plan.js';
 
 const base = FIXTURES[0];
-const PENDING = { todo: 'network rebuild in progress' };
-
 /** Points every `step` metres along an edge's stored polyline, with the distance travelled. */
 function* walk(edge, Rm, step) {
   let run = 0, next = 0;
@@ -32,7 +30,7 @@ function* walk(edge, Rm, step) {
   }
 }
 
-test('a road entering a town frame is the town\'s main street there, within a metre', PENDING, async () => {
+test('a road entering a town frame is the town\'s main street there, within a metre', async () => {
   const { W } = await worldOf(base), S = surfaceOf(W);
   let checked = 0;
   for (const town of W.aliveCities.slice(0, 10)) {

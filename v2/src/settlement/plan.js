@@ -4,7 +4,8 @@
  *   1. Ground: on a simulated planet, the planet's own surface at the town's true position (the same coast, river, relief and marsh
  *      the surface map shows, metre for metre); without one, invented relief from the settlement's seed.
  *   The working raster of every layer is hexagonal (hexraster.js): on a planet, the planet's own hexes.
- *   2. Network: main roads leave in the directions the planet's own routes leave, found by least-cost search over the terrain;
+ *   2. Network: on a planet the main roads ARE the planet's roads, cut to the frame (network/clip.js); elsewhere they are
+ *      invented and routed over the terrain. Ports, fields and stations are then placed clear of them;
  *      local streets grow off them at a spacing set by technology (about 60 m at TL0 to 160 m at TL4), straight where the plan was
  *      laid out and wandering where it grew, stopping at water, steep ground, other streets and the town's edge; wherever ground
  *      inside the built area is still far from a street, one grows toward it.
@@ -22,7 +23,9 @@ import { clamp, lerp, smoothstep } from '../kernel/math.js';
 import { tangentFrame } from '../kernel/hexgrid.js';
 import { surfaceOf, WATER } from '../surface/field.js';
 import { coverOf, C } from '../surface/cover.js';
-import { townVector, headingTo } from '../surface/siting.js';
+import { townVector } from '../surface/siting.js';
+import { clipRoads } from '../network/clip.js';
+import { streetRouter } from './streetroute.js';
 import { levelForKm } from '../kernel/hexgrid.js';
 import { buildWorks } from './works.js';
 import { buildStreetGraph, facesToBlocks } from './graph.js';
@@ -121,15 +124,23 @@ export function generatePlan(S, ctx) {
   const street = new Uint8Array(N), streets = [];
   // the founding point: the middle, or the harbour or river bank for a town founded on the water
   let core = grid.near(width / 2, height / 2);
-  const wantsWater = S.site === 'Coastal' || S.site === 'River' || S.facilities?.some((f) => f.key === 'docks' || f.key === 'port');
+  // on a planet the town's place is already chosen, and its roads meet there
+  const wantsWater = !town && (S.site === 'Coastal' || S.site === 'River' || S.facilities?.some((f) => f.key === 'docks' || f.key === 'port'));
   if (water[core] || wantsWater) core = nearestShore(grid, core, water, wantsWater, R) ?? core;
   if (water[core]) core = nearestLand(grid, core, water) ?? core;
   plan.core = { x: grid.x[core], y: grid.y[core] };
 
-  // sites that take real ground (ports on the shore, landing fields, runways, stations) are placed first and their precincts reserved,
-  // so the streets grow around them and never across them
-  const exits = exitHeadings(W, town, rng);
-  const { sites, reserved } = planSites(plan, S, { ctx, water, slope, elev, buildableSlope, rng: rng.fork('sites'), exits });
+  // the main roads come first: the planet's own, or invented ones where there are none
+  const mainW = ROAD_WIDTH[tl] * 1.4;
+  let roads = W && town ? clipRoads(W, town, width, height) : [];
+  if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R });
+  // a town at the end of the line has only one way out: local tracks give its streets somewhere else to start
+  else if (roads.map((r) => headingFrom(plan.core, r)).filter(Boolean).every((h, _, all) => h[0] * all[0][0] + h[1] * all[0][1] > 0.5)) roads = [...roads, ...inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R })];
+
+  // sites that take real ground (ports on the shore, landing fields, runways, stations) are placed clear of those roads and
+  // their precincts reserved, so the streets grow around them and never across them
+  const exits = roads.map((r) => headingFrom(plan.core, r)).filter(Boolean);
+  const { sites, reserved } = planSites(plan, S, { ctx, water, slope, elev, buildableSlope, rng: rng.fork('sites'), exits, roads, roadWidth: mainW });
   plan.sites = sites; plan.reserved = reserved;
   const isReserved = (px, py) => { const i = grid.at(px, py); return i >= 0 && reserved[i] > 0; };
 
@@ -149,27 +160,17 @@ export function generatePlan(S, ctx) {
   };
   const nearStreet = (px, py, rad) => grid.within(px, py, rad + cs * 0.3, (j) => street[j] > 0);
 
-  // exits follow the planet's own routes
-  const router = roadRouter({ grid, water, slope, noise, tl, reserved });
-  const mainW = ROAD_WIDTH[tl] * 1.4;
-  const mains = [];
-  exits.forEach((hd, i) => {
-    const far = Math.min(width, height) * 0.5 - cs * 3;
-    let ex = plan.core.x + hd[0] * far * 1.8, ey = plan.core.y + hd[1] * far * 1.8;
-    const t = Math.min(ex < 0 ? plan.core.x / (plan.core.x - ex) : ex > width ? (width - plan.core.x) / (ex - plan.core.x) : Infinity, ey < 0 ? plan.core.y / (plan.core.y - ey) : ey > height ? (height - plan.core.y) / (ey - plan.core.y) : Infinity);
-    if (Number.isFinite(t)) { ex = plan.core.x + (ex - plan.core.x) * t * 0.985; ey = plan.core.y + (ey - plan.core.y) * t * 0.985; }
-    const path = router([plan.core.x, plan.core.y], [ex, ey]);
-    if (!path) return;
-    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: avoidSites(path, sites, mainW), cls: 3, width: mainW, built: S.founded, main: true, exit: i, label: hd.label ?? '' };
-    streets.push(st); mains.push(st); rasterise(st.pts, 3, mainW);
+  const mains = roads.map((road, i) => {
+    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: road.invented ? mainW : Math.max(road.cls >= 3 ? 10 : 6, mainW * (road.cls >= 2 ? 1 : 0.7)), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented };
+    streets.push(st); rasterise(st.pts, 3, st.width);
+    return st;
   });
   // each site gets a service road from its gate to the town centre, which side streets can branch from like any other main
   const access = [];
+  const serve = sites.length ? streetRouter({ grid, water, slope, tl, sites, width: ROAD_WIDTH[tl] * 1.3 }) : null;
   for (const s of sites) {
-    const path = router(s.gate, [plan.core.x, plan.core.y]);
-    if (!path) continue;
-    const pts = avoidSites(path, sites, ROAD_WIDTH[tl] * 1.3, s);
-    if (pts.length < 2) continue;
+    const pts = serve(s.gate, [plan.core.x, plan.core.y]);
+    if (!pts || pts.length < 2) continue;
     const st = { id: streets.length, name: s.roadName, pts, cls: 3, main: true, width: ROAD_WIDTH[tl] * (s.type === 'rail' || s.type === 'airport' ? 1.1 : 1.3), built: S.founded + S.age * 0.2, site: s.id };
     streets.push(st); access.push(st); rasterise(pts, 3, st.width);
   }
@@ -338,6 +339,8 @@ export function generatePlan(S, ctx) {
     b.open = b === marketBlock || b.steep || (b.use === 'Civic' && rng.chance(0.4)) || (b.use === 'Religious' && rng.chance(0.25));
     b.name = `${dd.name} ${b.id}`;
   }
+  // people live somewhere: if every block came out open (the market, or ground judged too steep), the others are built on
+  if (blocks.every((b) => b.open)) for (const b of blocks) if (b !== marketBlock) b.open = false;
   plan.blocks = blocks;
   plan.districtSeeds = seeds.map((sd) => ({ x: sd.x, y: sd.y, district: sd.district }));
 
@@ -404,24 +407,37 @@ function groundFromSurface(W, town, { elev, water, marsh, grid }) {
   return datum;
 }
 
-/** Directions (unit vectors in plan space, y south) in which routes leave the town. */
-function exitHeadings(W, town, rng) {
-  const out = [];
-  if (W && town) {
-    const c = town.cell;
-    const heading = (j) => headingTo(W, town, j);
-    for (const road of W.transport?.roads ?? []) {
-      const i = road.path.indexOf(c);
-      if (i < 0) continue;
-      for (const [j, end] of [[road.path[i - 1], road.path[0]], [road.path[i + 1], road.path.at(-1)]]) {
-        if (j === undefined || j === c) continue;
-        const hd = heading(j);
-        if (!out.some((o) => o[0] * hd[0] + o[1] * hd[1] > 0.8)) { hd.label = `to ${W.cities.find((x) => x.cell === end)?.name ?? 'the next town'}`; out.push(hd); }
-      }
-    }
+/** Which way a road leaves the town: toward its end farthest from the centre. */
+function headingFrom(core, road) {
+  const far = [road.pts[0], road.pts.at(-1)].sort((a, b) => Math.hypot(b[0] - core.x, b[1] - core.y) - Math.hypot(a[0] - core.x, a[1] - core.y))[0];
+  const dx = far[0] - core.x, dy = far[1] - core.y, l = Math.hypot(dx, dy);
+  if (l < 1) return null;
+  const heading = [dx / l, dy / l];
+  heading.label = road.label;
+  return heading;
+}
+
+/**
+ * Roads for a town the planet gives none. With no planet they run to the frame's edge; a planet town off the road network
+ * gets only local tracks that stop short, so nothing appears on the plan that the planet's map would have to show.
+ */
+function inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R }) {
+  const { width, height, core } = plan, headings = [];
+  const want = rng.int(2, 3);
+  for (let t = 0; t < 40 && headings.length < want; t++) {
+    const a = rng.next() * Math.PI * 2, hd = [Math.cos(a), Math.sin(a)];
+    if (!headings.some((o) => o[0] * hd[0] + o[1] * hd[1] > 0.5)) headings.push(hd);
   }
-  while (out.length < 2) { const a = rng.next() * Math.PI * 2, hd = [Math.cos(a), Math.sin(a)]; if (!out.some((o) => o[0] * hd[0] + o[1] * hd[1] > 0.5)) out.push(hd); }
-  return out.slice(0, 5);
+  const route = streetRouter({ grid, water, slope, tl, sites: [], width: mainW });
+  return headings.map((hd) => {
+    const far = W ? R * 1.1 : Math.max(width, height);
+    // as far as asked, or to the frame's edge, whichever comes first
+    const tx = hd[0] > 0 ? (width - 3 * grid.cs - core.x) / hd[0] : hd[0] < 0 ? (3 * grid.cs - core.x) / hd[0] : Infinity;
+    const ty = hd[1] > 0 ? (height - 3 * grid.cs - core.y) / hd[1] : hd[1] < 0 ? (3 * grid.cs - core.y) / hd[1] : Infinity;
+    const len = Math.min(far, tx, ty);
+    const pts = route([core.x, core.y], [core.x + hd[0] * len, core.y + hd[1] * len]);
+    return pts && { pts, cls: 2, label: '', invented: true };
+  }).filter(Boolean);
 }
 
 /* ---------- search and geometry ---------- */
@@ -448,79 +464,6 @@ function nearestShore(grid, from, water, want, maxM) {
     if (d < bd) { bd = d; best = i; }
   });
   return best;
-}
-
-/**
- * Road routing over the hexes two levels coarser than the raster (on a planet, the grandparent hexes): A*, then straightened
- * wherever the straight line is no worse than the way found. Bridges cross water no wider than the tech level can span.
- * @returns {(a: number[], b: number[]) => number[][]|null} a smoothed polyline in metres
- */
-function roadRouter({ grid, water, slope, noise, tl, reserved }) {
-  const hexes = grid.coarsen(2), M = hexes.n, spanLimit = [2, 3, 5, 8, 12][tl];
-  const wet = new Float64Array(M), taken = new Float64Array(M), rise = new Float64Array(M), count = new Float64Array(M);
-  for (let i = 0; i < grid.n; i++) {
-    const c = hexes.near(grid.x[i], grid.y[i]);
-    if (water[i]) wet[c]++;
-    if (reserved?.[i]) taken[c]++;
-    rise[c] += slope[i]; count[c]++;
-  }
-  const cost = new Float64Array(M).fill(Infinity);
-  for (let c = 0; c < M; c++) {
-    const n = count[c];
-    if (n) cost[c] = 1 + (rise[c] / n) * 10 + (wet[c] > n * 0.5 ? 30 : wet[c] ? 6 : 0) + (taken[c] ? 60 + taken[c] * 24 : 0) + 0.15 * noise.noise((hexes.x[c] / hexes.cs) * 0.3, (hexes.y[c] / hexes.cs) * 0.3, 2);
-  }
-
-  return (a, b) => {
-    const start = hexes.near(a[0], a[1]), goal = hexes.near(b[0], b[1]);
-    const g = new Float64Array(M).fill(Infinity), prev = new Int32Array(M).fill(-1), heap = new MinHeap(512);
-    g[start] = 0; heap.push(0, start);
-    while (heap.length) {
-      const c = heap.pop();
-      if (c === goal) break;
-      for (let k = 0; k < 6; k++) {
-        const j = hexes.nbr[c * 6 + k];
-        if (j < 0) continue;
-        const w = cost[j];
-        if (!Number.isFinite(w) || (w > 25 && spanLimit < 2)) continue;
-        const ng = g[c] + w;
-        if (ng < g[j]) { g[j] = ng; prev[j] = c; heap.push(ng + Math.hypot(hexes.x[j] - hexes.x[goal], hexes.y[j] - hexes.y[goal]) / hexes.d, j); }
-      }
-    }
-    if (!Number.isFinite(g[goal])) return null;
-    const path = [];
-    for (let c = goal; c >= 0; c = prev[c]) path.push(c);
-    path.reverse();
-    const raw = path.map((c) => [clamp(hexes.x[c], 1, grid.width - 1), clamp(hexes.y[c], 1, grid.height - 1)]);
-    raw[0] = [a[0], a[1]]; raw[raw.length - 1] = [b[0], b[1]];
-
-    // straighten: a hex path zigzags, so jump ahead while the direct line crosses nothing worse than the path did
-    let pts = [raw[0]];
-    for (let i = 0; i < raw.length - 1;) {
-      let j = i + 1, worst = Math.max(cost[path[i]], cost[path[j]]);
-      while (j + 1 < raw.length && j - i < 12) {
-        // never shortcut over a precinct, even where the path itself had to brush one
-        const limit = Math.min(25, Math.max(worst, cost[path[j + 1]]) + 0.35), [x0, y0] = raw[i], [x1, y1] = raw[j + 1];
-        const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (hexes.d * 0.5));
-        let clear = true;
-        for (let s = 1; s < steps && clear; s++) clear = cost[hexes.near(lerp(x0, x1, s / steps), lerp(y0, y1, s / steps))] <= limit;
-        if (!clear) break;
-        worst = Math.max(worst, cost[path[++j]]);
-      }
-      const [x0, y0] = raw[i], [x1, y1] = raw[j], pieces = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / hexes.d));
-      for (let s = 1; s <= pieces; s++) pts.push([lerp(x0, x1, s / pieces), lerp(y0, y1, s / pieces)]);
-      i = j;
-    }
-    for (let i = 0; i < 2; i++) { // Chaikin smoothing
-      const out = [pts[0]];
-      for (let k = 1; k < pts.length; k++) {
-        const [x0, y0] = pts[k - 1], [x1, y1] = pts[k];
-        out.push([x0 * 0.75 + x1 * 0.25, y0 * 0.75 + y1 * 0.25], [x0 * 0.25 + x1 * 0.75, y0 * 0.25 + y1 * 0.75]);
-      }
-      out.push(pts.at(-1));
-      pts = out;
-    }
-    return pts;
-  };
 }
 
 /** Build the street graph and its blocks; lanes cut across big blocks become streets of the graph too. */
@@ -805,55 +748,6 @@ function tidyRaster(list, { street, water, sites, occ, grid, blockId }) {
     }
   }
   return out;
-}
-
-/**
- * Lead a road round every site precinct it would cross: wherever a segment meets a precinct (grown by half the road's width and a
- * verge), the road is sent along the precinct's edge via its corners, the short way round. `own` is the site the road serves, whose
- * gate end is left alone.
- */
-function avoidSites(path, sites, width = 8, own = null) {
-  let pts = path.map((p) => [p[0], p[1]]);
-  for (let pass = 0; pass < 6; pass++) {
-    let changed = false;
-    for (const s of sites) {
-      const r = s.rect, m = s === own ? width / 2 + 2 : width / 2 + 5, hw = r.w / 2 + m, hh = r.h / 2 + m, c = Math.cos(r.a), sn = Math.sin(r.a);
-      const toL = ([x, y]) => [(x - r.x) * c + (y - r.y) * sn, -(x - r.x) * sn + (y - r.y) * c], toW = ([u, v]) => [r.x + u * c - v * sn, r.y + u * sn + v * c];
-      const corner = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
-      // a point already inside the grown rectangle is moved out through the nearest side
-      pts = pts.map((pt, i) => {
-        if (own && s === own && i === 0) return pt;
-        const [u, v] = toL(pt);
-        if (Math.abs(u) >= hw || Math.abs(v) >= hh) return pt;
-        return Math.hypot(hw - Math.abs(u), 0) < hh - Math.abs(v) ? toW([Math.sign(u || 1) * hw, v]) : toW([u, Math.sign(v || 1) * hh]);
-      });
-      const out = [pts[0]];
-      for (let i = 1; i < pts.length; i++) {
-        const p = toL(pts[i - 1]), q = toL(pts[i]);
-        // Liang–Barsky: does the segment enter the grown rectangle?
-        let t0 = 0, t1 = 1;
-        for (const [d, lo, hi, a0] of [[q[0] - p[0], -hw + 0.05, hw - 0.05, p[0]], [q[1] - p[1], -hh + 0.05, hh - 0.05, p[1]]]) { // (a segment only grazing the boundary is not a crossing)
-          if (Math.abs(d) < 1e-9) { if (a0 < lo || a0 > hi) { t0 = 2; break; } continue; }
-          let ta = (lo - a0) / d, tb = (hi - a0) / d;
-          if (ta > tb) [ta, tb] = [tb, ta];
-          t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
-        }
-        if (t1 - t0 > 1e-6 && t0 <= 1 && t1 >= 0 && !(Math.abs(p[0]) >= hw && Math.abs(q[0]) >= hw && p[0] * q[0] > 0) && !(Math.abs(p[1]) >= hh && Math.abs(q[1]) >= hh && p[1] * q[1] > 0)) {
-          const near = (pt) => { let bi = 0, bd = Infinity; corner.forEach((k, ci) => { const d = Math.hypot(k[0] - pt[0], k[1] - pt[1]); if (d < bd) { bd = d; bi = ci; } }); return bi; };
-          const a = near(p), b = near(q), ccw = [], cw = [];
-          for (let k = a; ; k = (k + 1) % 4) { ccw.push(k); if (k === b) break; }
-          for (let k = a; ; k = (k + 3) % 4) { cw.push(k); if (k === b) break; }
-          const len = (seq) => seq.reduce((acc, k, n) => acc + (n ? Math.hypot(corner[k][0] - corner[seq[n - 1]][0], corner[k][1] - corner[seq[n - 1]][1]) : 0), 0);
-          for (const k of (len(ccw) <= len(cw) ? ccw : cw)) out.push(toW(corner[k]));
-          changed = true;
-        }
-        out.push(pts[i]);
-      }
-      pts = out;
-    }
-    if (!changed) break;
-  }
-  return pts;
 }
 
 /* ---------- walls and fields ---------- */

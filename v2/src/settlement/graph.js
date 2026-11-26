@@ -41,7 +41,7 @@ export function buildStreetGraph(streets, o) {
 
   /* ---- snap the ends of every street onto the street it meets ---- */
   for (const st of streets) {
-    if (st.virtual) continue;
+    if (st.virtual || st.planet) continue; // a planet road is where it is: other streets snap to it, it never moves
     for (const end of [0, st.pts.length - 1]) {
       const p = st.pts[end];
       let best = null;
