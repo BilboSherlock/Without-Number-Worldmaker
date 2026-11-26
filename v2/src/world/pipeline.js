@@ -108,12 +108,13 @@ export async function generateWorld(P, progress = () => {}) {
   await step('Society and economy', 0.95);
   safe('society', () => runSociety(W, SP, rng.fork('society')));
   stamp('society');
-  await step('Transport: roads, sea lanes, ports, air links', 0.97);
-  safe('transport', () => runTransport(W, SP, rng.fork('transport')));
-  stamp('transport');
+  // towns take their exact ground before any road is laid, so roads end at the town itself
   safe('validate', () => validateWorld(W, SP));
   safe('siting', () => siteTowns(W));
   stamp('siting');
+  await step('Transport: roads, sea lanes, ports, air links', 0.97);
+  safe('transport', () => runTransport(W, SP, rng.fork('transport')));
+  stamp('transport');
   W.timings.total = Math.round(performance.now() - t0);
   progress('Done', 1);
   return W;

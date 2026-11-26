@@ -63,7 +63,7 @@ test('a road entering a town frame is the town\'s main street there, within a me
   assert.ok(checked > 100, `${checked} road points checked`);
 });
 
-test('no road is in water except on a bridge, ford or ferry', PENDING, async () => {
+test('no road is in water except on a bridge, ford or ferry', async () => {
   const { W } = await worldOf(base), S = surfaceOf(W), tmp = {};
   assert.ok(W.network.roads.length > 10);
   let wet = 0, bad = 0;
@@ -77,7 +77,7 @@ test('no road is in water except on a bridge, ford or ferry', PENDING, async () 
   assert.equal(bad, 0, `${bad} of ${wet} wet road points have no structure`);
 });
 
-test('river water never rises downstream', PENDING, async () => {
+test('river water never rises downstream', async () => {
   const { W } = await worldOf(base);
   assert.ok(W.network.rivers.length > 10);
   for (const edge of W.network.rivers) {
@@ -97,7 +97,7 @@ test('a coarser drawing of a line uses a subset of the finer drawing\'s points',
   }
 });
 
-test('the network is the same every time it is built', PENDING, async () => {
+test('the network is the same every time it is built', async () => {
   const P = params.paramsFromWorld(base);
   P.res = RES;
   const a = await generateWorld(structuredClone(P), () => {}), b = (await worldOf(base)).W;

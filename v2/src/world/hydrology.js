@@ -10,8 +10,11 @@
 import { clamp } from '../kernel/math.js';
 import { priorityFlood, sinkTest } from './erosion.js';
 import { pet } from './climate.js';
+import { buildRivers } from '../network/rivers.js';
 
 const MM_KM2_TO_M3S = 3.169e-5;
+/** The flow that makes a watercourse a river on the map, m³/s. A physical size, not a share of the cells. */
+const RIVER_FLOW = 450;
 
 export const LAKE = { OPEN: 'open', SALT: 'salt lake', FLAT: 'salt flat' };
 
@@ -81,12 +84,8 @@ export function runHydrology(W, P) {
   for (let c = 0; c < N; c++) discharge[c] = land(c) ? flux[c] * MM_KM2_TO_M3S : 0;
 
   // rivers and Strahler orders
-  // a river is a cell carrying more than the 93rd percentile of land discharge (scaled by the density setting), never under 8 m³/s
-  const landQ = [];
-  for (let c = 0; c < N; c++) if (land(c) && lake[c] < 0) landQ.push(discharge[c]);
-  landQ.sort((a, b) => a - b);
-  const share = clamp(0.07 * (P.riverDensity ?? 1), 0.01, 0.4);
-  const threshold = Math.max(8, landQ.length ? landQ[Math.floor(landQ.length * (1 - share))] : 8);
+  // a river is a cell carrying a river's worth of water; the density setting lowers or raises the bar
+  const threshold = RIVER_FLOW / clamp(P.riverDensity ?? 1, 0.1, 10);
   const isRiver = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (discharge[c] >= threshold && lake[c] < 0 && land(c)) isRiver[c] = 1;
   const rOrder = new Uint8Array(N), maxChild = new Uint8Array(N), maxCount = new Uint8Array(N);
@@ -129,4 +128,5 @@ export function runHydrology(W, P) {
     if (land(c) && (W.tempAnn[c] < -9 || (W.tempAnn[c] < -4 && elev[c] > 3500))) ice[c] = 1;
   }
   Object.assign(W, { petAnn, runoff, discharge, riverOrder: rOrder, flowTo: recv, flowOrder: order, filled: fill, basin, ice, seaIce, snow, riverThreshold: threshold });
+  W.network = { rivers: buildRivers(W), roads: [], roadNodes: [] };
 }

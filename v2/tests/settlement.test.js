@@ -134,7 +134,8 @@ test('the street graph: big towns are planar, blocks are closed polygons clear o
 
 test('sites: a port stands on the real shore at the size its traffic needs, a starport and a station take their own ground', async () => {
   const { W } = await worldOf(base);
-  const coastal = W.aliveCities.find((c) => c.coastal);
+  // a coastal town with enough ground that a great city on it is laid out by the street graph (not the sparse-town fallback)
+  const coastal = W.aliveCities.filter((c) => c.coastal).find((town) => generatePlan(generateSettlement({ world: base, planet: W, town, seed: 'port-big', overrides: { class: 'Large city', population: 90000, site: 'Coastal' } }), { W, town, world: base }).method === 'graph');
   assert.ok(coastal, 'the fixture world has a coastal town');
   const big = generateSettlement({ world: base, planet: W, town: coastal, seed: 'port-big', overrides: { class: 'Large city', population: 90000, site: 'Coastal' } });
   const small = generateSettlement({ world: base, planet: W, town: coastal, seed: 'port-small', overrides: { class: 'Town', population: 2500, site: 'Coastal' } });

@@ -75,8 +75,6 @@ export function siteTowns(W) {
     p ??= onDryGround(S, centre);
     [town.lat, town.lon] = vecToLl(p[0], p[1], p[2]);
   }
-  // roads run to the towns: any line index built before now is stale
-  S.townAt = null; S.roadList = null; S.roadIndex = null;
 }
 
 /** A town's position as (lat, lon), radians. */

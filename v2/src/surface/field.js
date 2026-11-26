@@ -11,8 +11,9 @@
  * Pure and deterministic: used by the map renderer, the town planner and the worker alike.
  */
 import { Noise } from '../kernel/noise.js';
-import { Rng, hash32 } from '../kernel/rng.js';
-import { llToVec, tangentFrame } from '../kernel/hexgrid.js';
+import { Rng } from '../kernel/rng.js';
+import { hashInt, unit, saltOf, cellNode, riverWidth, pointOf } from '../network/geometry.js';
+import { tangentFrame, addressOf, neighboursOf } from '../kernel/hexgrid.js';
 import { clamp, lerp, smoothstep } from '../kernel/math.js';
 
 export const WATER = { NONE: 0, SEA: 1, LAKE: 2, RIVER: 3 };
@@ -20,14 +21,7 @@ const ROAD_WIDTH = [0, 3, 8, 10, 16];
 /** How far a line may stray from its chord, as a share of the chord's length (all subdivisions together). */
 const REACH = 0.45;
 
-const hashInt = (a, b) => {
-  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x7f4a7c15, 0xc2b2ae35);
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h ^= h >>> 13;
-  return h >>> 0;
-};
-export const unit = (h) => h / 4294967296;
-export { hashInt };
+export { hashInt, unit };
 
 /** Distance from p to the chord a–b on the unit sphere (chord units), and the position along it. */
 function chordDist(p, a, b, out) {
@@ -58,7 +52,7 @@ export class Surface {
     this.Rm = g.R * 1000;
     this.wet = W.params.hasOceans;
     this.noise = new Noise(new Rng(`${W.params.seed}:surface`));
-    this.salt = hash32(`${W.params.seed}:surface`) | 0;
+    this.salt = saltOf(W.params.seed);
     this.spacingM = g.spacing * 1000;
     // local relief of every cell: how far the ground differs across one hop
     this.relief = new Float32Array(N);
@@ -121,18 +115,25 @@ export class Surface {
     return h;
   }
 
-  /* ---------- rivers and roads ---------- */
-
-  /** The point a river passes through in a cell: off-centre, so valleys never run in straight lattice lines. */
-  riverNode(c) {
-    const g = this.grid, p = [g.x[c], g.y[c], g.z[c]];
-    const { east, north } = tangentFrame(p), a = unit(hashInt(c, this.salt)) * Math.PI * 2, r = g.step * 0.27 * unit(hashInt(c, this.salt ^ 0x51ed));
-    const e = Math.cos(a) * r, n = Math.sin(a) * r;
-    const x = p[0] + east[0] * e + north[0] * n, y = p[1] + east[1] * e + north[1] * n, z = p[2] + east[2] * e + north[2] * n, l = Math.hypot(x, y, z);
-    return [x / l, y / l, z / l];
+  /** The lake covering p, if ground of height z there is under one. */
+  lakeAt(p, z) {
+    const W = this.W;
+    if (!W.lake) return null;
+    const s = this.stencil(p);
+    let weight = 0, surface = 0;
+    for (let k = 0; k < 3; k++) {
+      const c = s.c[k];
+      if (W.lake[c] >= 0 && W.lakeDepth[c] > 0) { weight += s.w[k]; surface = Math.max(surface, W.elev[c] + W.lakeDepth[c]); }
+    }
+    return weight > 0.3 && z < surface + (weight - 0.65) * 40 ? { surface, weight } : null;
   }
 
-  riverWidth(c) { return clamp(4.2 * Math.sqrt(this.W.discharge[c]), 4, 2500); }
+  /* ---------- rivers and roads ---------- */
+
+  /** The point a river passes through in a cell. */
+  riverNode(c) { return cellNode(this.grid, c, this.salt); }
+
+  riverWidth(c) { return riverWidth(this.W.discharge[c]); }
 
   #index(segments) {
     const g = this.grid, map = new Map();
@@ -144,19 +145,14 @@ export class Surface {
     return map;
   }
 
-  /** Every river hop of the world, upstream to downstream. */
+  /** Every river of the network as hops, upstream to downstream. */
   get rivers() {
     if (!this.riverList) {
-      const W = this.W, out = [];
-      if (W.riverOrder) {
-        for (let c = 0; c < this.grid.N; c++) {
-          if (!W.riverOrder[c]) continue;
-          const r = W.flowTo[c];
-          if (r < 0) continue;
-          // the water surface comes from the flood-filled terrain, which only ever falls downstream
-          const za = Math.max(W.filled[c], 0.3), zb = Math.max(Math.min(W.filled[r], W.filled[c]), this.wet && W.elev[r] <= 0 ? 0 : 0.2);
-          const wa = this.riverWidth(c);
-          out.push({ a: this.riverNode(c), b: this.riverNode(r), za, zb: Math.min(za, zb), wa, wb: W.riverOrder[r] ? Math.max(wa, this.riverWidth(r)) : wa, order: W.riverOrder[c], key: hashInt(c, this.salt ^ 0x2f1), wander: 0.17, cells: [c, r] });
+      const out = [];
+      for (const edge of this.W.network?.rivers ?? []) {
+        for (let i = 0; i + 1 < edge.cells.length; i++) {
+          const c = edge.cells[i], r = edge.cells[i + 1], wa = riverWidth(edge.flow[i]);
+          out.push({ a: pointOf(edge, i), b: pointOf(edge, i + 1), za: edge.z[i], zb: edge.z[i + 1], wa, wb: Math.max(wa, riverWidth(edge.flow[i + 1])), order: edge.order[i], key: hashInt(c, this.salt ^ 0x2f1), wander: 0.17, cells: [c, r] });
         }
       }
       this.riverList = out;
@@ -164,27 +160,44 @@ export class Surface {
     return this.riverList;
   }
 
-  /** Where a road passes through a cell: the town there, or an off-centre point. */
-  roadNode(c) {
-    if (!this.townAt) this.townAt = new Map((this.W.cities ?? []).filter((t) => t.alive && Number.isFinite(t.lat)).map((t) => [t.cell, t]));
-    const t = this.townAt.get(c);
-    return t ? llToVec(t.lat, t.lon) : this.riverNode(c);
-  }
-
-  /** Every road hop of the world, with the best class that uses it. */
+  /** Every straight piece of the road network. */
   get roads() {
     if (!this.roadList) {
-      const best = new Map();
-      for (const road of this.W.transport?.roads ?? []) {
-        for (let i = 1; i < road.path.length; i++) {
-          const u = road.path[i - 1], v = road.path[i], lo = Math.min(u, v), hi = Math.max(u, v), key = lo * 1048576 + hi;
-          const s = best.get(key);
-          if (!s) best.set(key, { lo, hi, cls: road.cls }); else s.cls = Math.max(s.cls, road.cls);
+      const out = [];
+      for (const edge of this.W.network?.roads ?? []) {
+        let run = 0;
+        for (let i = 0; i * 3 + 5 < edge.points.length; i++) {
+          const a = pointOf(edge, i), b = pointOf(edge, i + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * this.Rm, mid = run + len / 2;
+          const ferry = edge.structures.some((q) => q.type === 'ferry' && mid >= q.from && mid <= q.to);
+          out.push({ a, b, cls: edge.cls, wa: ROAD_WIDTH[edge.cls], wb: ROAD_WIDTH[edge.cls], wander: 0, ferry, edge });
+          run += len;
         }
       }
-      this.roadList = [...best.values()].map(({ lo, hi, cls }) => ({ a: this.roadNode(lo), b: this.roadNode(hi), cls, wa: ROAD_WIDTH[cls], wb: ROAD_WIDTH[cls], key: hashInt(lo, hi ^ this.salt), wander: cls >= 3 ? 0.04 : 0.11, cells: [lo, hi] }));
+      this.roadList = out;
     }
     return this.roadList;
+  }
+
+  /** Forget the road lines: the network has changed. */
+  resetRoads() { this.roadList = null; this.roadIndex = null; }
+
+  /** Road pieces bucketed by small hexes, so a query looks only at what is near. */
+  #roadBuckets() {
+    const level = this.grid.level + 4, step = this.grid.step / 16 / 2, map = new Map();
+    const key = (a) => a.face * 2 ** 44 + a.i * 2 ** 22 + a.j;
+    const around = new Map();
+    for (const seg of this.roads) {
+      const dx = seg.b[0] - seg.a[0], dy = seg.b[1] - seg.a[1], dz = seg.b[2] - seg.a[2], n = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / step));
+      const mine = new Set();
+      for (let s = 0; s <= n; s++) {
+        const t = s / n, a = addressOf(level, seg.a[0] + dx * t, seg.a[1] + dy * t, seg.a[2] + dz * t), k = key(a);
+        let ring = around.get(k);
+        if (!ring) { ring = [k, ...neighboursOf(a).map(key)]; around.set(k, ring); }
+        for (const q of ring) mine.add(q);
+      }
+      for (const q of mine) { const list = map.get(q); if (list) list.push(seg); else map.set(q, [seg]); }
+    }
+    return { level, map, key };
   }
 
   /** The shortest piece a line is divided into: bends tighter than a few widths do not occur. */
@@ -208,11 +221,20 @@ export class Surface {
    * @returns {{d:number, seg:object, t:number}|null} distance in metres to the centre line
    */
   nearestLine(kind, p, within, res = 10) {
-    const index = kind === 'river' ? (this.riverIndex ??= this.#index(this.rivers)) : (this.roadIndex ??= this.#index(this.roads));
-    const list = index.get(this.grid.cellAt(p[0], p[1], p[2]));
-    if (!list) return null;
     const best = { d: within / this.Rm, t: 0, seg: null };
-    for (const seg of list) this.#nearest(p, seg, seg.a, seg.b, 0, 1, seg.key, this.#finest(seg, res), best);
+    if (kind === 'river') {
+      const list = (this.riverIndex ??= this.#index(this.rivers)).get(this.grid.cellAt(p[0], p[1], p[2]));
+      if (!list) return null;
+      for (const seg of list) this.#nearest(p, seg, seg.a, seg.b, 0, 1, seg.key, this.#finest(seg, res), best);
+    } else {
+      const index = (this.roadIndex ??= this.#roadBuckets());
+      const list = index.map.get(index.key(addressOf(index.level, p[0], p[1], p[2])));
+      if (!list) return null;
+      for (const seg of list) {
+        const d = chordDist(p, seg.a, seg.b, this.hit);
+        if (d < best.d) { best.d = d; best.t = this.hit.t; best.seg = seg; }
+      }
+    }
     if (!best.seg) return null;
     best.d *= this.Rm;
     return best;
@@ -220,6 +242,7 @@ export class Surface {
 
   /** The points of one hop at a given precision, for drawing: `emit(point)` runs from its start to its end. */
   trace(seg, res, emit) {
+    if (!seg.wander) { emit(seg.a); emit(seg.b); return; } // stored lines are drawn as they are
     const minLen = this.#finest(seg, res);
     const walk = (a, b, key, depth) => {
       if (depth > 22 || Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) <= minLen) { emit(b); return; }
@@ -244,15 +267,8 @@ export class Surface {
     let water = WATER.NONE, level = 0;
     if (this.wet && z <= 0) { water = WATER.SEA; level = 0; }
     out.riverDist = Infinity; out.riverWidth = 0;
-    if (!water && W.lake) {
-      const s = this.stencil(p);
-      let weight = 0, surface = 0;
-      for (let k = 0; k < 3; k++) {
-        const c = s.c[k];
-        if (W.lake[c] >= 0 && W.lakeDepth[c] > 0) { weight += s.w[k]; surface = Math.max(surface, W.elev[c] + W.lakeDepth[c]); }
-      }
-      if (weight > 0.3 && z < surface + (weight - 0.65) * 40) { water = WATER.LAKE; level = surface; z = Math.min(z, surface - 0.5 - (weight - 0.3) * 6); }
-    }
+    const lake = water ? null : this.lakeAt(p, z);
+    if (lake) { water = WATER.LAKE; level = lake.surface; z = Math.min(z, lake.surface - 0.5 - (lake.weight - 0.3) * 6); }
     if (!water) {
       const hit = this.nearestLine('river', p, 1600 + 600, res);
       if (hit) {

@@ -135,14 +135,15 @@ export function drawLines(ctx, W, proj, kind, dpr) {
     const nominal = kind === 'river' ? dpr * overview * (seg.order <= 2 ? 0.8 : seg.order <= 4 ? 1.6 : 2.8) : dpr * overview * [0, 0.9, 1.5, 1.7, 2][seg.cls];
     const close = proj.mpp < 120;
     const width = close ? Math.max(trueW, dpr * (kind === 'river' ? 0.9 : 0.8)) : Math.max(nominal, trueW);
-    const key = `${kind === 'river' ? 0 : seg.cls}:${Math.round(width * 2) / 2}`;
+    const key = `${kind === 'river' ? 0 : seg.cls}:${Math.round(width * 2) / 2}:${seg.ferry ? 1 : 0}`;
     (groups.get(key) ?? groups.set(key, []).get(key)).push(seg);
   }
   const colours = { 0: '#4aa3df', 1: 'rgba(210,180,130,0.85)', 2: 'rgba(235,205,150,0.95)', 3: 'rgba(255,255,255,0.9)', 4: 'rgba(120,230,255,0.95)' };
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const [key, segs] of groups) {
-    const [cls, width] = key.split(':');
+    const [cls, width, ferry] = key.split(':');
     ctx.strokeStyle = colours[cls]; ctx.lineWidth = Math.max(0.4, +width);
+    ctx.setLineDash(ferry === '1' ? [5 * dpr, 5 * dpr] : []);
     ctx.beginPath();
     for (const seg of segs) {
       let first = true, px = 0, py = 0;
@@ -155,6 +156,7 @@ export function drawLines(ctx, W, proj, kind, dpr) {
     }
     ctx.stroke();
   }
+  ctx.setLineDash([]);
 }
 
 /** Trees, shrubs and boulders at true size, once a metre or so spans a pixel. */

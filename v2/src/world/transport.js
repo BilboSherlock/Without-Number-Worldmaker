@@ -10,6 +10,8 @@
 import { MinHeap } from '../kernel/heap.js';
 import { clamp, smoothstep } from '../kernel/math.js';
 import { BIOME } from '../data/earth.js';
+import { buildRoads } from '../network/roads.js';
+import { surfaceOf } from '../surface/field.js';
 
 export const ROAD_CLASSES = ['none', 'track', 'road', 'railway', 'maglev'];
 /** Effective speeds in km/h, rests included. */
@@ -130,6 +132,11 @@ export function runTransport(W, P, rng) {
     for (const c of r.path) { T.roadClass[c] = Math.max(T.roadClass[c], cls); T.traffic[c] += flow[k]; }
   });
   T.roads = chosen.map((r) => ({ a: r.a, b: r.b, path: r.path, km: Math.round(r.km), cls: r.cls, traffic: r.traffic }));
+
+  // where each of those roads really runs, on the true ground
+  const surface = surfaceOf(W), built = buildRoads(W, surface);
+  W.network.roads = built.edges; W.network.roadNodes = built.nodes;
+  surface.resetRoads();
 
   /* ports and sea lanes */
   const riverPort = (c) => W.riverOrder?.[c.cell] >= 3 || (g.neighbours(c.cell).some((j) => j >= 0 && W.riverOrder?.[j] >= 4));
