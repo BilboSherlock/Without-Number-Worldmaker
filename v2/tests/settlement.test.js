@@ -91,7 +91,11 @@ test('neighbourhoods and utilities: cities have them, villages do not, and cover
   assert.ok(people > 0);
   for (const u of plan.works.utilities) { assert.ok(u.coverage >= 0 && u.coverage <= 1); assert.ok(u.ifItFails && u.source); }
   const water = plan.works.utilities.find((u) => u.key === 'water'), power = plan.works.utilities.find((u) => u.key === 'power');
-  assert.ok(water.peopleShare > 0.4, 'TL3 mains reach most people');
+  // slums and informal quarters are off the mains by rule, however many live in them: measure the reach among everyone else
+  const served = (b) => !/Informal|Slum/.test(city.districts[plan.blocks[b.block]?.district]?.type ?? '');
+  const entitled = plan.buildings.filter((b) => !b.site && b.block >= 0 && served(b)), total = entitled.reduce((a, b) => a + b.residents, 0);
+  const reached = entitled.reduce((a, b) => a + (plan.blocks[b.block].util.water ? b.residents : 0), 0);
+  assert.ok(reached / total > 0.6, `TL3 mains reach most people outside the slums (${(reached / total).toFixed(2)})`);
   const village = generateSettlement({ world: { ...base, tech: 1 }, seed: 'vill', overrides: { class: 'Village', population: 400 } });
   const vp = generatePlan(village, { world: { ...base, tech: 1 } });
   assert.equal(vp.works.neighbourhoods.length, 0, 'villages have no neighbourhoods');

@@ -55,13 +55,13 @@ export function cellInspector(W, c, at = null) {
 function groundHere(W, at) {
   const S = surfaceOf(W), p = llToVec(at.lat, at.lon), s = S.sample(p, 2);
   const fine = levelForKm(0.025, W.grid.R), cover = coverOf(W).classAt(fine, p);
-  const road = S.nearestLine('road', p, 5000, 4), river = s.riverDist < Infinity ? s : null;
+  const road = S.nearestLine('road', p, 3000, 4), river = s.riverDist < Infinity ? s : null;
   const metres = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
   const levels = [...new Set([W.grid.level, at.hex?.level ?? W.grid.level, levelForKm(1, W.grid.R), fine])].sort((a, b) => a - b);
   return h('section', sectionTitle('Ground at this point'), kv([
     ['Height', `${s.z.toFixed(1)} m`], ['Surface', s.water ? `${['', 'sea', 'lake', 'river'][s.water]}, ${s.depth.toFixed(1)} m deep` : COVER[cover][0]],
     s.water === WATER.RIVER ? ['River width', metres(s.riverWidth)] : river ? ['Nearest river', `${metres(river.riverDist)}, ${metres(river.riverWidth)} wide`] : null,
-    road ? ['Nearest road', metres(road.d)] : null, s.water ? null : ['Slope', `${(S.slope(p, 30) * 100).toFixed(1)}%`],
+    road ? ['Nearest road', `${metres(road.d)}, ${['', 'track', 'road', 'railway', 'maglev'][road.seg.cls]}`] : null, s.water ? null : ['Slope', `${(S.slope(p, 30) * 100).toFixed(1)}%`],
   ].filter(Boolean)), h('table', { class: 't' }, h('tbody', levels.map((level) => h('tr', h('td', { class: 'mono' }, formatAddress(addressOf(level, p[0], p[1], p[2]))), h('td', { class: 'r dim' }, metres(spacingKm(level, W.grid.R) * 1000)))))));
 }
 

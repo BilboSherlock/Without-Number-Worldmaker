@@ -6,6 +6,7 @@ import { availableLayers, layerById, MONTHS } from '../render/layers.js';
 import { ATMOSPHERE, TEMPERATURE, BIOSPHERE, POPULATION, TECH, TAGS, tagByName } from '../data/swn.js';
 import { WWN } from '../world/wwn.js';
 import { planRoute } from '../world/transport.js';
+import { roadRoute, describeCrossings } from '../network/query.js';
 import { cellInspector, townInspector, worldOverview } from './inspect-planet.js';
 import { marketBlock } from './market-blocks.js';
 import { BIOMES } from '../data/earth.js';
@@ -175,9 +176,12 @@ function routePlanner(W) {
   const out = h('div', { class: 'small', style: { marginTop: '6px' } });
   const go = () => {
     const A = W.cities[+a.value], B = W.cities[+b.value];
-    const r = planRoute(W, W.params, A.cell, B.cell, 'any');
-    map.route = r?.path ?? null; map.invalidate();
-    out.replaceChildren(r ? h('div', h('b', `${A.name} → ${B.name}`), h('div', `${fmtInt(r.km)} km · ${r.hours < 48 ? `${r.hours.toFixed(1)} hours` : `${r.days.toFixed(1)} days`} · about ${r.expectedEncounters} encounter(s), ${Math.round(r.encounterChancePerDay * 100)}% chance each day`)) : h('span', { class: 'down' }, 'No route.'));
+    const road = roadRoute(W, A.id, B.id);
+    const r = road ?? planRoute(W, W.params, A.cell, B.cell, 'any');
+    // by road where there is one, along the road itself; otherwise across country, hex by hex
+    map.route = road?.points ?? r?.path.map((c) => [W.grid.x[c], W.grid.y[c], W.grid.z[c]]) ?? null; map.invalidate();
+    const time = (hours) => (hours < 48 ? `${hours.toFixed(1)} hours` : `${(hours / 24).toFixed(1)} days`);
+    out.replaceChildren(r ? h('div', h('b', `${A.name} → ${B.name}`), h('div', road ? `${fmtInt(r.km)} km by road · ${time(r.hours)}${describeCrossings(r.crossings) ? ` · ${describeCrossings(r.crossings)}` : ''}` : `${fmtInt(r.km)} km across country · ${time(r.hours)} · about ${r.expectedEncounters} encounter(s), ${Math.round(r.encounterChancePerDay * 100)}% chance each day`)) : h('span', { class: 'down' }, 'No route.'));
   };
   return h('section', h('div', { class: 'sectitle' }, 'Route planner'), h('div', { class: 'row' }, a, b), h('div', { class: 'row tight' }, h('button', { class: 'btn sm', onclick: go }, 'Plan'), h('button', { class: 'btn sm ghost', onclick: () => { map.route = null; map.invalidate(); out.replaceChildren(); } }, 'Clear')), out);
 }

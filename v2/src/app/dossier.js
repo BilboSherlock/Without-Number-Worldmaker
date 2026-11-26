@@ -5,6 +5,7 @@
 import { h } from './core.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
 import { fmtLatLon } from '../kernel/hexgrid.js';
+import { networkTotals, describeCrossings } from '../network/query.js';
 import { byKey, ATMOSPHERE, TEMPERATURE, BIOSPHERE, POPULATION, TECH, tagByName } from '../data/swn.js';
 import { BIOMES, KOPPEN, SOILS, ROCKS, DEPOSIT } from '../data/earth.js';
 import { HAZARDS } from '../world/hazards.js';
@@ -92,7 +93,7 @@ export function buildDossier(W, world, sector) {
   const T = W.transport;
   if (T) {
     sec('transport', 'Transport',
-      kvs([['Roads', `${T.roads.length} routes (${T.roads.filter((r) => r.cls >= 3).length} rail or maglev)`], ['Ports', `${T.ports.length} (${T.ports.filter((x) => x.rank === 'Major port').length} major)`], ['Sea lanes', String(T.seaLanes.length)], ['Air and shuttle links', String(T.air.length)], ['Starport', W.cities[T.starport]?.name]]));
+      kvs([['Roads', `${T.roads.length} routes (${T.roads.filter((r) => r.cls >= 3).length} rail or maglev)`], ['Network', `${fmtInt(networkTotals(W).km)} km of road and rail${describeCrossings(networkTotals(W)) ? `, with ${describeCrossings(networkTotals(W))}` : ''}`], ['Ports', `${T.ports.length} (${T.ports.filter((x) => x.rank === 'Major port').length} major)`], ['Sea lanes', String(T.seaLanes.length)], ['Air and shuttle links', String(T.air.length)], ['Starport', W.cities[T.starport]?.name]]));
   }
   sec('factions', 'Factions',
     table(['Faction', 'Force', 'Cunning', 'Wealth', 'HP', 'Tag', 'Goal'], (W.factions ?? []).map((f) => [f.name, f.force, f.cunning, f.wealth, f.hp, f.tag, f.goal])));

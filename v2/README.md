@@ -8,7 +8,7 @@ Plain ES modules, no build step, no dependencies. **It never writes to your vaul
 python serve.py                 # then open http://localhost:8766
 python serve.py 8800            # another port
 python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
-npm test                        # 61 tests: hex grid, surface, town hexes, golden worlds, invariants, parsers, economy, settlements
+npm test                        # 68 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
 ```
 
 ES modules need an HTTP origin, so open the app through `serve.py` rather than from `file://`. The server listens on this machine only, serves with caching off, and gives the page a read-only window onto the vault (`/api/vault/info|stamp|bundle`). Without it, **Choose folder…** (Chrome or Edge) grants the browser read access to the vault instead.
@@ -37,6 +37,9 @@ The hexes reference the ground; they do not shape it.
 - **Land cover** is solved hex by hex with wave function collapse: water, ice and cliffs come from the terrain; the rest must be compatible with its neighbours and leans toward its coarser parent hex. Blocks of 16 × 16 have rims fixed by position alone, so the result does not depend on where you looked first. Under 1% of neighbouring pairs break a rule (fixed rim hexes are not solved against each other).
 - **Trees, shrubs, reeds and boulders** appear at true size from about 1.3 m a pixel, placed by a spacing constraint, never in water or on a road.
 - **Towns** take a real spot: dry, gentle ground, on the shore if coastal, beside the river if their hex has one. The town plan samples the same surface, so its coast, river and relief are the planet's, metre for metre.
+- **One river and road network** (`src/network/`) is stored with the world and read by the maps, the surface and the town planner. A river is a hex among the 7% of land hexes carrying the most water (scaled by the river density setting). Roads are routed on hexes four levels finer than the simulation, and on about 200 m hexes near towns, with bridges, fords and ferries recorded. The planet's road is the town's main street.
+
+Every world is simulated on level 7; there is no resolution setting.
 
 ### The simulation
 
@@ -54,7 +57,7 @@ Every stage is a pure function of the world's seed, with its own random stream, 
 
 The **economy** is the Suns of Gold procedure run month by month: trade class and tags, Friction, trouble, quotas, d10 trade tables, 3d6 sales, merchant houses and free traders choosing routes by expected profit per week, events, floating currencies.
 
-The **settlement generator** gives every value a source (edited, note, inherited, derived, generated), draws each section from its own stream, and builds the town plan in layers: ground (coast, river, relief from the planet cell), network (main roads leave where the planet's routes leave; streets grow by technology; gaps fill), blocks, buildings housing the simulated people, walls and fields. A great city is drawn as its central 3 km.
+The **settlement generator** gives every value a source (edited, note, inherited, derived, generated), draws each section from its own stream, and builds the town plan in layers: ground (coast, river, relief from the planet cell), network (on a planet the main roads are the planet's own roads; elsewhere they are invented; streets grow by technology; gaps fill), blocks, buildings housing the simulated people, walls and fields. A great city is drawn as its central 3 km.
 
 ## Layout
 
@@ -65,6 +68,7 @@ styles/               tokens.css (themes), app.css (layout and components)
 src/
   kernel/             rng, noise, hex grid (addresses, neighbours, Dijkstra), heap, math, procedural languages
   surface/            the continuous surface (field), wave function collapse, land cover and objects, town siting
+  network/            the stored rivers and roads: building them, cutting them to a town frame, routes
   data/               SWN, trade, WWN, settlement, earth and Perilous tables (…data.js are raw tables)
   sector/             hex geometry, generation, rows/CSV import, vault reader
   world/              params, tectonics, erosion, climate, hydrology, geology, biomes, hazards,
@@ -103,7 +107,10 @@ Design rules the code follows:
 - **Nothing overlaps or clips.** Each building is a set of oriented rectangles (an L-shaped house, a terrace, a courtyard block, a cross-plan church, a keep with corner towers, a long hall with its chimney, a round tower) accepted only if every part lies inside its lot, on dry ground, clear of every street edge by half its width and of every transport precinct, and not overlapping any building already placed (separating-axis test over a spatial hash). A shape that fails is shrunk, then replaced by a plain rectangle, then dropped. Use follows the frontage (shops on arterials and corners, houses on side streets, warehouses by the port), and the building line follows the use (shops on the line, houses behind a yard that grows with wealth). `plan.validation` re-derives every rule from the finished plan (overlaps, water, precincts, street clearance, streets through precincts); the tests hold it at zero across 300 towns of every class, site and technology level.
 - **Ports, landing fields, runways and stations take real ground** (`settlement/sites.js`), planned before the streets so the town grows round them. A sea or river port is a straight quay on the actual shore, sized by technology and traffic and capped at an eighth of the built area (a TL1 harbour is a stage and sheds, a TL2 dock has piers, sailing ships and steamers, long warehouses and a siding, a TL3–4 terminal has gantry cranes, container stacks, transit sheds, a tank farm and container ships alongside, up to a 2 km quay); the berth is dredged and the yard reclaimed. A starport is a fenced landing field of 70 m pads on a 150 m pitch with terminal, tower, hangars and fuel tanks, sized by population; a large modern city gets an airport (a runway up to 2.4 km, taxiways, apron, terminal and hangars, aligned to the prevailing wind) and a railway town a station (tracks, platforms, hall, goods and engine sheds) on the line's heading. Each site is graded level, reserved so no street, block or house crosses it, and given a service road from its gate to the town; the frame is enlarged so the largest of them fits. Site positions on the plan are not tied to the planet's own coordinates, and ships and aircraft are drawn, not simulated.
 - Settlement notes are read for class, population, status, mood, government, site, founding, origin, seed, locks, historical events, required and excluded features, leader, map seed and simulation interval; the rest of the property schema is ignored.
-- Simulation levels: H06 (41k hexes) about 3 s, H07 (164k, the default) about 10 s, H08 (655k) about 40 s. Worlds simulated before the hex grid regenerate differently from the same seed.
+- World generation takes about 13 s, of which roads are about 4 s. Existing seeds generate differently from versions before the network rebuild.
+- Roads are stored lines: they are as detailed as their routing (about 3.4 km between points in open country, 200 m near towns) and gain nothing when zoomed.
+- A town with no road on the planet, or only one, gets short local tracks that stop before the frame's edge.
+- Sea lanes, air links and in-town utilities are not part of the network.
 
 ## Credits
 

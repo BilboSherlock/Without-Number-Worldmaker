@@ -1,6 +1,6 @@
 # Design: one network for rivers, roads and streets
 
-Status: proposed, not implemented. Baseline: commit `1305d7f`.
+Status: implemented on branch `network-rebuild`. Baseline: commit `1305d7f`. Where the code differs from this plan: the per-hex river fields are still computed by hydrology and the network is built from them (not the reverse); `roadRouter` was removed entirely, with one new router (`settlement/streetroute.js`) for invented and service roads; and the fixed river discharge of decision 3 was dropped, because it left small island worlds almost riverless (12 river hexes where there had been 465). Rivers are again a share of land hexes.
 
 ## The problem
 

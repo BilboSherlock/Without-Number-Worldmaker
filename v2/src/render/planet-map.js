@@ -376,7 +376,7 @@ export class PlanetMap {
     if (this.focus) { const p = P(this.focus.lat, this.focus.lon); if (p[2]) { ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = dpr * 2; ctx.beginPath(); ctx.arc(p[0], p[1], 9 * dpr, 0, TAU); ctx.moveTo(p[0] - 14 * dpr, p[1]); ctx.lineTo(p[0] - 5 * dpr, p[1]); ctx.moveTo(p[0] + 14 * dpr, p[1]); ctx.lineTo(p[0] + 5 * dpr, p[1]); ctx.moveTo(p[0], p[1] - 14 * dpr); ctx.lineTo(p[0], p[1] - 5 * dpr); ctx.moveTo(p[0], p[1] + 14 * dpr); ctx.lineTo(p[0], p[1] + 5 * dpr); ctx.stroke(); } }
     if (this.hex) { ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = dpr * 2; ctx.beginPath(); hexPath(ctx, proj, this.hex); ctx.stroke(); }
     drawScaleBar(ctx, proj, dpr);
-    if (this.route) { ctx.strokeStyle = '#ff8a3c'; ctx.lineWidth = dpr * 2.4; ctx.beginPath(); let first = true; for (const c of this.route) { const p = P(W.grid.lat[c], W.grid.lon[c]); if (!p[2]) { first = true; continue; } first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; } ctx.stroke(); }
+    if (this.route) { ctx.strokeStyle = '#ff8a3c'; ctx.lineWidth = dpr * 2.4; ctx.beginPath(); let first = true, px = 0; for (const v of this.route) { const p = proj.project(v); if (!p[2] || (!first && flat && Math.abs(p[0] - px) > this.canvas.width / 2)) { first = true; continue; } first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; px = p[0]; } ctx.stroke(); }
     ctx.restore();
   }
 

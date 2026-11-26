@@ -9,6 +9,7 @@ import * as params from '../src/world/params.js';
 import { generateWorld } from '../src/world/pipeline.js';
 import { surfaceOf } from '../src/surface/field.js';
 import { townVector } from '../src/surface/siting.js';
+import { roadRoute } from '../src/network/query.js';
 import { tangentFrame } from '../src/kernel/hexgrid.js';
 import { generateSettlement } from '../src/settlement/generate.js';
 import { generatePlan } from '../src/settlement/plan.js';
@@ -101,6 +102,15 @@ test('the network is the same every time it is built', async () => {
   const a = await generateWorld(structuredClone(P), () => {}), b = (await worldOf(base)).W;
   const sig = (W) => digest(...[...W.network.rivers, ...W.network.roads].map((e) => e.points), JSON.stringify(W.network.roads.map((e) => [e.cls, e.structures])));
   assert.equal(sig(a), sig(b));
+});
+
+test('a road route follows the network from town to town', async () => {
+  const { W } = await worldOf(base), road = W.transport.roads[0];
+  const r = roadRoute(W, road.a, road.b);
+  assert.ok(r && r.km > 0 && r.hours > 0 && r.points.length > 1);
+  const from = townVector(W, W.cities[road.a]), to = townVector(W, W.cities[road.b]), far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * W.grid.R * 1000;
+  assert.ok(far(r.points[0], from) < 1 && far(r.points.at(-1), to) < 1, 'it starts and ends at the towns');
+  for (let i = 1; i < r.points.length; i++) assert.ok(far(r.points[i - 1], r.points[i]) < 60000, 'it does not jump');
 });
 
 test('a seed gives one world: every world is simulated at the same level', () => {
