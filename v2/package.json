@@ -1,0 +1,12 @@
+{
+  "name": "worldmaker",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sector-to-surface worldbuilding for Stars Without Number and its sibling games.",
+  "scripts": {
+    "start": "python serve.py",
+    "test": "node --test tests/",
+    "golden:update": "GOLDEN_UPDATE=1 node --test tests/world.test.js"
+  }
+}

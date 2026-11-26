@@ -1,0 +1,110 @@
+# Worldmaker 2
+
+A sector-to-surface worldbuilding tool for **Stars Without Number** and its sibling games, rebuilt from the ground up. It reads your sector from an Obsidian vault (or generates one), simulates any world in it from plate tectonics to roads and trade, writes a full dossier, runs a month-by-month sector economy, and builds settlements street by street.
+
+Plain ES modules, no build step, no dependencies. **It never writes to your vault.**
+
+```
+python serve.py                 # then open http://localhost:8766
+python serve.py 8800            # another port
+python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
+npm test                        # 61 tests: hex grid, surface, town hexes, golden worlds, invariants, parsers, economy, settlements
+```
+
+ES modules need an HTTP origin, so open the app through `serve.py` rather than from `file://`. The server listens on this machine only, serves with caching off, and gives the page a read-only window onto the vault (`/api/vault/info|stamp|bundle`). Without it, **Choose folder…** (Chrome or Edge) grants the browser read access to the vault instead.
+
+## What it does
+
+| View | Key | What is there |
+|---|---|---|
+| **Sector** | 1 | The hex map with market layers (trade class, Friction, balance, exchange); system and world inspector with each world's market, trade desk and news; vault, import/export and sector generation in the rail |
+| **Surface** | 2 | The planet map: 33 layers, month slider, flat map or globe, 14 overlays, hover/click inspector, route planner, the world form (SWN profile, WWN tags, every physical parameter) |
+| **Settlement** | 3 | The planet's towns, session settlements and vault notes; generation (profile, mode, seed, history); overview, **map** with timeline, places, community, economy, history, campaign and data pages |
+| **Markets** | 4 | The whole economy: worlds, merchant houses, ships, lanes, news; advance by month or year |
+| **Dossier** | 5 | The write-up of the current world, exportable as Markdown, an Obsidian note, or JSON |
+| **Manual** | 6 | The reference |
+
+`K` opens the command palette, `?` the key sheet. Five themes (slate, amber, green, ice, parchment) cycle with `T`; `C` toggles scanlines.
+
+### One hex grid, one surface
+
+Every planetary view references the same grid: an icosahedron whose faces carry a hexagonal lattice (twelve cells are pentagons). Each level halves the spacing and keeps every coarser centre, so one address, `H07-03-045-012` (level, face, two lattice coordinates), runs from the whole planet to about a metre. On an Earth-sized world level 7 is 55 km, level 13 about 860 m, level 20 about 7 m. Hover for the address, click for the addresses at several levels, or type an address (or `lat, lon`) into **Go to**. The overlay draws the level that suits the zoom on the flat map, the globe, the region page and the town map.
+
+The hexes reference the ground; they do not shape it.
+
+- **Terrain** is the simulation interpolated over the lattice plus fractal relief down to the precision asked for, so a coarser view omits detail and never contradicts it.
+- **Rivers and roads** are vector lines with true widths, subdivided by seeded midpoint displacement. River water only falls downstream, banks contain it, lakes fill to their level.
+- **Land cover** is solved hex by hex with wave function collapse: water, ice and cliffs come from the terrain; the rest must be compatible with its neighbours and leans toward its coarser parent hex. Blocks of 16 × 16 have rims fixed by position alone, so the result does not depend on where you looked first. Under 1% of neighbouring pairs break a rule (fixed rim hexes are not solved against each other).
+- **Trees, shrubs, reeds and boulders** appear at true size from about 1.3 m a pixel, placed by a spacing constraint, never in water or on a road.
+- **Towns** take a real spot: dry, gentle ground, on the shore if coastal, beside the river if their hex has one. The town plan samples the same surface, so its coast, river and relief are the planet's, metre for metre.
+
+### The simulation
+
+Every stage is a pure function of the world's seed, with its own random stream, so changing one stage never reshuffles another.
+
+1. **Tectonics**: warped-Voronoi plates with Euler poles; boundaries classified from relative motion (collision, continental and island arcs, trenches, ridges, rifts, transforms); spreading-age ocean depth; hotspot chains; sea level chosen to hit the land fraction.
+2. **Erosion**: priority-flood routing, implicit stream-power incision (Braun & Willett), sediment, talus, glacial planing; coupled to a quick climate pass so rain-weighted drainage carves harder.
+3. **Climate**: 12 months of insolation (tilt, eccentricity, or a fixed substellar point), heat transport, land/ocean inertia, boundary currents, ice-albedo feedback, a three-cell circulation with a migrating ITCZ and monsoons, semi-Lagrangian moisture with orographic rain and rain shadows.
+4. **Hydrology**: Budyko runoff, open and endorheic lakes (salt lakes, salt flats), discharge, Strahler-ordered rivers, basins, ice sheets, sea ice, seasonal snow.
+5. **Geology and biomes**: bedrock from tectonic setting, soil orders, ore and energy deposits; Köppen–Geiger, Holdridge, Miami-model NPP, biomes, modified by the SWN biosphere (alien pigments tinted by the star).
+6. **Hazards**: eight exposure fields.
+7. **History**: planetfall, the survey's staggered charter colonies, daughter colonies, drifting cultures and languages, polities that secede, merge and fight, plagues, disasters, collapse and ruins; calibrated to the world's population class.
+   A government named by the vault or a world tag is the leading power's today; the vault's also unites the world unless its tags divide it. The vault's region count marks that many regional centres.
+8. **Society, transport, validation**: land use, output and demand by cargo type, GDP, SWN factions; roads, rail, sea lanes, air links from a gravity model; every world is checked and repaired.
+
+The **economy** is the Suns of Gold procedure run month by month: trade class and tags, Friction, trouble, quotas, d10 trade tables, 3d6 sales, merchant houses and free traders choosing routes by expected profit per week, events, floating currencies.
+
+The **settlement generator** gives every value a source (edited, note, inherited, derived, generated), draws each section from its own stream, and builds the town plan in layers: ground (coast, river, relief from the planet cell), network (main roads leave where the planet's routes leave; streets grow by technology; gaps fill), blocks, buildings housing the simulated people, walls and fields. A great city is drawn as its central 3 km.
+
+## Layout
+
+```
+index.html            page shell
+serve.py              static server + read-only vault API
+styles/               tokens.css (themes), app.css (layout and components)
+src/
+  kernel/             rng, noise, hex grid (addresses, neighbours, Dijkstra), heap, math, procedural languages
+  surface/            the continuous surface (field), wave function collapse, land cover and objects, town siting
+  data/               SWN, trade, WWN, settlement, earth and Perilous tables (…data.js are raw tables)
+  sector/             hex geometry, generation, rows/CSV import, vault reader
+  world/              params, tectonics, erosion, climate, hydrology, geology, biomes, hazards,
+                      history, wwn, society, transport, features, validate, pipeline
+  economy/            profile (class, tags, survey), market (the monthly simulation)
+  settlement/         generate (the social generator); plan (the physical layout), sites (ports, landing fields, runways, stations),
+                      hexraster (the working hexes), graph + lots + buildings (street graph, lots, building shapes), validate (the soundness check), works (utilities)
+  render/             layers, planet-map (flat + globe), surface-render (ground, lines, hexes), gl-map, sector-map, settlement-map
+  app/                core (DOM, bus, settings, toasts), state, worker + sim-client, vault-source, dossier
+  ui/                 shell, palette, navigator, sector/world/settlement/region/markets/dossier views
+tests/                node --test suites and fixtures
+examples/             an Obsidian Bases CSV
+```
+
+Design rules the code follows:
+
+- **Kernel and simulation never touch the DOM**, so the same modules run in the browser worker, the main thread and Node (the tests import them directly).
+- **One typed array per field, indexed by cell.** Stages read what earlier stages wrote and add their own.
+- **Failure is isolated.** A stage after the terrain that throws is recorded in `W.errors` and the world still completes; the validator reports it.
+- **Everything deterministic.** `Rng.fork(label)` derives independent streams; the golden test hashes every field of eight fixture worlds.
+- **The UI reads state and listens on a bus**; views never mutate the app state directly.
+
+## Tests
+
+`npm test` runs `node --test tests/`: golden fingerprints of eight fixture worlds (Earth-like, airless, burning, medieval, alien, failed colony, tidally locked, tomb world), invariants for each (finite fields, land fraction, population against target, settlements on land, living capitals, rivers downhill, contiguous roads), sector and vault parsing, the economy (finite stocks, determinism, scarcity and glut), and settlement plans (buildings on dry ground inside their blocks, residents add up). After a deliberate behaviour change: `GOLDEN_UPDATE=1 node --test tests/world.test.js`.
+
+## Known limits
+
+- Zooming in on the flat surface map opens a town out of its dot into its blocks, streets and buildings over the planet's own ground; the globe does not show towns.
+- The town plan works on the same hexes (`settlement/hexraster.js`): on a planet its raster cells are the planet's own hexes (about 2 to 30 m, by town size), each with an address, and roads are routed on the hexes two levels up. Streets, lots and buildings are still free vector geometry. Settlements with no planet use a plain regular hex lattice. Across a 148-town sweep one plan failed the soundness check (a lane through a precinct), a case the earlier square raster also failed.
+- A guided "Coastal" or "River" site on a planet town does not add water the planet does not have there. Invented coasts and rivers remain only for settlements with no simulated planet.
+- Only coastal town hexes that touch the sea count as coastal. Lakes are drawn from the simulation's lake hexes and their shores are less detailed than sea coasts. Climate, hydrology and the other simulated fields exist at the simulation level only; finer views interpolate them.
+- Hexagon areas vary by up to about 2× across a face (the grid is gnomonic, chosen so that points map to cells exactly and cheaply); every calculation uses each cell's true area and distances.
+- Far out, the planet map's ground is a WebGL2 fragment shader over a hex atlas (flat map and globe); closer than a simulation hex, the satellite, elevation and land cover layers are drawn from the continuous surface on the CPU, progressively (first pass about 0.2 s, sharp in about 1 s at 780 × 740). Other layers stay interpolated simulation data. It falls back to the CPU renderer when WebGL2 or the shader is unavailable, or with `?cpu` in the URL.
+- The town plan is built on a planar street graph (`settlement/graph.js`, `geom.js`, `lots.js`): street polylines are snapped and split into junctions, blocks are the faces between streets inset by the true street widths, lots are cut by half-plane splitting, and buildings stand at the front of their lots with street addresses. Streets are still *grown* on a hex raster first, and a town too sparse for the graph to cover its built area (typically under a few thousand people) falls back to raster blocks, so the two methods coexist (`plan.method`). Faces that pinch against themselves are insetted approximately, so two blocks can overlap slightly there; the lots and buildings never do (a lot belongs to the first block that claims it). Great cities are still drawn as their central 3 km, and there are no Voronoi parcels beyond the town (fields use a nearest-seed fill of the hexes). Lots, stepped lanes on slopes carts cannot climb, and disaster scars are in. Neighbourhoods (cities only), utility networks with their single points of failure, and a Region page are in.
+- **Nothing overlaps or clips.** Each building is a set of oriented rectangles (an L-shaped house, a terrace, a courtyard block, a cross-plan church, a keep with corner towers, a long hall with its chimney, a round tower) accepted only if every part lies inside its lot, on dry ground, clear of every street edge by half its width and of every transport precinct, and not overlapping any building already placed (separating-axis test over a spatial hash). A shape that fails is shrunk, then replaced by a plain rectangle, then dropped. Use follows the frontage (shops on arterials and corners, houses on side streets, warehouses by the port), and the building line follows the use (shops on the line, houses behind a yard that grows with wealth). `plan.validation` re-derives every rule from the finished plan (overlaps, water, precincts, street clearance, streets through precincts); the tests hold it at zero across 300 towns of every class, site and technology level.
+- **Ports, landing fields, runways and stations take real ground** (`settlement/sites.js`), planned before the streets so the town grows round them. A sea or river port is a straight quay on the actual shore, sized by technology and traffic and capped at an eighth of the built area (a TL1 harbour is a stage and sheds, a TL2 dock has piers, sailing ships and steamers, long warehouses and a siding, a TL3–4 terminal has gantry cranes, container stacks, transit sheds, a tank farm and container ships alongside, up to a 2 km quay); the berth is dredged and the yard reclaimed. A starport is a fenced landing field of 70 m pads on a 150 m pitch with terminal, tower, hangars and fuel tanks, sized by population; a large modern city gets an airport (a runway up to 2.4 km, taxiways, apron, terminal and hangars, aligned to the prevailing wind) and a railway town a station (tracks, platforms, hall, goods and engine sheds) on the line's heading. Each site is graded level, reserved so no street, block or house crosses it, and given a service road from its gate to the town; the frame is enlarged so the largest of them fits. Site positions on the plan are not tied to the planet's own coordinates, and ships and aircraft are drawn, not simulated.
+- Settlement notes are read for class, population, status, mood, government, site, founding, origin, seed, locks, historical events, required and excluded features, leader, map seed and simulation interval; the rest of the property schema is ignored.
+- Simulation levels: H06 (41k hexes) about 3 s, H07 (164k, the default) about 10 s, H08 (655k) about 40 s. Worlds simulated before the hex grid regenerate differently from the same seed.
+
+## Credits
+
+*Stars Without Number*, *Worlds Without Number*, *Cities Without Number*, *Distant Lights* and *Suns of Gold* are © Kevin Crawford / Sine Nomine Publishing. *The Perilous Void* is © Jason Lutes / Lampblack & Brimstone. Gleba and Orogen inspired the simulation approach and Oleg Dolya's Medieval Fantasy City Generator inspired the town plan; this tool contains no code from any of them. Descriptions, tables and numeric effects are original except where a name follows a book.

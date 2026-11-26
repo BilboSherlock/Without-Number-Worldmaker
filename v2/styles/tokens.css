@@ -1,0 +1,66 @@
+/* Design tokens. Every colour in the app comes from these variables; a theme only redefines them. */
+
+:root {
+  --font-ui: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-display: "IBM Plex Sans Condensed", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+  --gap: 12px;
+  --rail-w: 300px;
+  --insp-w: 360px;
+  --topbar-h: 46px;
+  --status-h: 26px;
+
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --dur: 180ms;
+
+  /* default theme: slate */
+  --bg: #0d1117;
+  --bg-2: #141a22;
+  --bg-3: #1b232d;
+  --bg-4: #243040;
+  --line: #263241;
+  --line-strong: #364659;
+  --text: #dbe4ee;
+  --text-dim: #8b9bb0;
+  --text-faint: #5d6d82;
+  --accent: #4fc1b0;
+  --accent-ink: #052b26;
+  --accent-2: #7aa8ff;
+  --good: #5fd18a;
+  --warn: #e6b450;
+  --bad: #ef6b6b;
+  --map-bg: #090d12;
+  --shadow: 0 8px 30px rgba(0, 0, 0, .45);
+  --scan: rgba(0, 0, 0, 0);
+  color-scheme: dark;
+}
+
+[data-theme="amber"] {
+  --bg: #0b0803; --bg-2: #120d05; --bg-3: #1a1307; --bg-4: #261c0b; --line: #3a2a0e; --line-strong: #5a4115;
+  --text: #ffc66b; --text-dim: #c4904a; --text-faint: #86602a; --accent: #ffb000; --accent-ink: #1a1000; --accent-2: #ffd98a;
+  --good: #9bd35a; --warn: #ffb000; --bad: #ff6a3d; --map-bg: #060402; --font-ui: var(--font-mono);
+}
+
+[data-theme="green"] {
+  --bg: #020a04; --bg-2: #05110a; --bg-3: #08190e; --bg-4: #0d2515; --line: #123a1d; --line-strong: #1c5a2d;
+  --text: #8cff9e; --text-dim: #4fc468; --text-faint: #2d8742; --accent: #33ff66; --accent-ink: #001a07; --accent-2: #b6ffc2;
+  --good: #33ff66; --warn: #d6ff33; --bad: #ff5c4d; --map-bg: #010502; --font-ui: var(--font-mono);
+}
+
+[data-theme="ice"] {
+  --bg: #04090e; --bg-2: #08121b; --bg-3: #0c1b28; --bg-4: #13293b; --line: #17354b; --line-strong: #235072;
+  --text: #a8e4ff; --text-dim: #5fa6c8; --text-faint: #38708c; --accent: #3dd5ff; --accent-ink: #00212c; --accent-2: #b9ecff;
+  --good: #3dffb0; --warn: #ffd23d; --bad: #ff6b8a; --map-bg: #02060a; --font-ui: var(--font-mono);
+}
+
+[data-theme="parchment"] {
+  --bg: #efe7d6; --bg-2: #f6f0e2; --bg-3: #e6dcc6; --bg-4: #d9ccb0; --line: #cdbf9f; --line-strong: #b3a27c;
+  --text: #2c2418; --text-dim: #6a5b42; --text-faint: #968766; --accent: #9a3b1d; --accent-ink: #fff4e6; --accent-2: #2c5f7a;
+  --good: #3b7d3b; --warn: #a8741a; --bad: #b3261e; --map-bg: #d8ccb0; --shadow: 0 8px 24px rgba(60, 40, 10, .22);
+  color-scheme: light;
+}
+
+.crt { --scan: rgba(0, 0, 0, .22); }

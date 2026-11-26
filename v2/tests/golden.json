@@ -1,0 +1,98 @@
+{
+  "Earthlike": {
+    "elev": "cc0701aa5980128b",
+    "temp": "54a157e62e053001",
+    "precip": "58b13fc9ce1517e9",
+    "biome": "5a88b14dd85bb773",
+    "discharge": "5a5b6ac507446d96",
+    "pop": "cac68ac3ddd9b6bb",
+    "owner": "f6ae772ea057dd28",
+    "cities": "a1769a6893a8665e",
+    "history": "bd34b1b82c72dced",
+    "totalPop": 6900118
+  },
+  "Airless": {
+    "elev": "eedd2ab8d9220118",
+    "temp": "cb134a56be1d7330",
+    "precip": "bf6d02140162cec5",
+    "biome": "dbe06efd810e68f3",
+    "discharge": "bf6d02140162cec5",
+    "pop": "12fa7f4ccbdb6300",
+    "owner": "517de53e8cdb2cde",
+    "cities": "da8bd168ee8cd998",
+    "history": "8cf2bfe20809b24a",
+    "totalPop": 642
+  },
+  "Burning": {
+    "elev": "740df4b23131e638",
+    "temp": "8d5433aa8bd25e51",
+    "precip": "df730208e8d972a8",
+    "biome": "4e2e4f9f2760d5a0",
+    "discharge": "1a9eb97475fa92a5",
+    "pop": "3aca75b960716157",
+    "owner": "9462802dc1887252",
+    "cities": "8928f5c1eadcbec1",
+    "history": "22089470e1103f93",
+    "totalPop": 535063
+  },
+  "Medieval": {
+    "elev": "a29e349d4dea1512",
+    "temp": "53aa42e898b0af2c",
+    "precip": "05816f7311b3c248",
+    "biome": "8e2ab4894b5770c8",
+    "discharge": "b62ddcb838eb001b",
+    "pop": "38eaa2969da6a14b",
+    "owner": "9521cd44ee99f211",
+    "cities": "0cfd32f26d026d5d",
+    "history": "364901ccda4c80b3",
+    "totalPop": 7888841
+  },
+  "Alien": {
+    "elev": "97cba624aa13836f",
+    "temp": "ca76eca1f8b14905",
+    "precip": "c0d45fcea89a1677",
+    "biome": "421ffcb6143656d4",
+    "discharge": "5187301c364acf6a",
+    "pop": "47a62a6c30e5902f",
+    "owner": "08a1d74b188624ca",
+    "cities": "e7b46a48d639799d",
+    "history": "0cd5f4720a15f167",
+    "totalPop": 1411536253
+  },
+  "Failed": {
+    "elev": "f2ad5df2c0199433",
+    "temp": "e7dc4a8642c37efc",
+    "precip": "680f946f3e6dbe19",
+    "biome": "8b607733794b4f04",
+    "discharge": "ed6e07af2f3c46f0",
+    "pop": "bf6d02140162cec5",
+    "owner": "517de53e8cdb2cde",
+    "cities": "0e6760c36b722d72",
+    "history": "523beca5cc2e7ba3",
+    "totalPop": 0
+  },
+  "Locked": {
+    "elev": "d773cf4d2cae471c",
+    "temp": "3b4e7c8d4e868c76",
+    "precip": "1402adf6db45ad04",
+    "biome": "f4fa07cc4bd7a74c",
+    "discharge": "2dd18e7718fa02b7",
+    "pop": "b9ec683f06d932bb",
+    "owner": "d77c0e2cb416e2c4",
+    "cities": "2038f61c896451b5",
+    "history": "571bcb02478fc31e",
+    "totalPop": 233534283
+  },
+  "Tomb": {
+    "elev": "4e88f3bffb03d9fa",
+    "temp": "da53e52923e3ea20",
+    "precip": "57ee93cc34070d30",
+    "biome": "1668831659efb5ab",
+    "discharge": "bfeab0fba167c54d",
+    "pop": "bf6d02140162cec5",
+    "owner": "517de53e8cdb2cde",
+    "cities": "bf3aaffd2d149860",
+    "history": "661d8cf4b1361363",
+    "totalPop": 0
+  }
+}

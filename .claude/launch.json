@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "worldmaker",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "serve.py",
+        "8765"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "worldmaker-v2",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "v2/serve.py",
+        "8766"
+      ],
+      "port": 8766
+    }
+  ]
+}
