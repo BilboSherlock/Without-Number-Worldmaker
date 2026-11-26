@@ -5,7 +5,6 @@ import { PlanetMap, OVERLAYS } from '../render/planet-map.js';
 import { availableLayers, layerById, MONTHS } from '../render/layers.js';
 import { ATMOSPHERE, TEMPERATURE, BIOSPHERE, POPULATION, TECH, TAGS, tagByName } from '../data/swn.js';
 import { WWN } from '../world/wwn.js';
-import { RESOLUTIONS } from '../world/params.js';
 import { planRoute } from '../world/transport.js';
 import { cellInspector, townInspector, worldOverview } from './inspect-planet.js';
 import { marketBlock } from './market-blocks.js';
@@ -256,7 +255,6 @@ function refreshRail() {
       tagAdd([...WWN.wilderness, ...WWN.ruin, ...WWN.community, ...WWN.court].map((t) => ({ n: t.name })), (n) => editParams(id, { wwnTags: [...(P.wwnTags ?? []), n] })),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: P.tidalLock, onchange: (e) => editParams(id, { tidalLock: e.target.checked }) }), 'Tidally locked')))),
     h('div', { class: 'pane' }, h('details', h('summary', 'Physical simulation'), h('div', { class: 'body' },
-      select('Resolution', RESOLUTIONS.map((r) => [r.level, r.label]), P.res, (v) => { app.defaultRes = +v; editParams(id, { res: +v }); }),
       h('label', { class: 'field' }, 'Radius (km)', h('input', { type: 'number', min: 1500, max: 15000, step: 100, value: P.radius, onchange: (e) => editParams(id, { radius: +e.target.value }) })),
       h('label', { class: 'field', title: 'Years since planetfall: one landing founds the first colony and its survey opens the other sites over the years after.' }, 'Since planetfall (years)', h('input', { type: 'number', min: 30, max: 800, step: 10, value: P.historyYears, onchange: (e) => editParams(id, { historyYears: +e.target.value }) })),
       slider('Tectonic plates', 4, 40, 1, P.plates, (v) => editParams(id, { plates: v })),

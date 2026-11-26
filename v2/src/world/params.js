@@ -9,25 +9,16 @@ import { SIZE_RADIUS_KM, WATER_LAND_FRACTION, RESOURCE_MULTIPLIER } from '../sec
 
 export const PRESENT_YEAR = 3200;
 
-/** Simulation grid levels of the unified hex grid (cell spacing is for an Earth-sized world). */
-export const RESOLUTIONS = [
-  { level: 5, label: 'H05 · 10k hexes · 220 km (sketch)' },
-  { level: 6, label: 'H06 · 41k hexes · 110 km (draft)' },
-  { level: 7, label: 'H07 · 164k hexes · 55 km (full detail)' },
-  { level: 8, label: 'H08 · 655k hexes · 28 km (ultra)' },
-];
-
-/** The grid level a stored resolution means; widths of the old latitude–longitude lattice are translated. */
-export function gridLevel(res) {
-  if (res >= 4 && res <= 9) return Math.round(res);
-  if (res >= 1024) return 8;
-  if (res >= 512) return 7;
-  return res >= 32 ? 6 : 7;
-}
+/**
+ * Every world is simulated on this one level of the hex grid (164k hexes, about 55 km on an Earth-sized world). Finer detail
+ * comes from the continuous surface, which refines and never re-simulates, so a seed gives one world. `P.res` exists only so
+ * that tests can run a smaller grid.
+ */
+export const SIM_LEVEL = 7;
 
 export function defaultParams() {
   return {
-    seed: 'world', name: 'Unnamed', res: 7, radius: 6371, plates: 14, plateSpeed: 1, landFrac: 0.3, tilt: 23.4, dayLength: 24,
+    seed: 'world', name: 'Unnamed', res: SIM_LEVEL, radius: 6371, plates: 14, plateSpeed: 1, landFrac: 0.3, tilt: 23.4, dayLength: 24,
     eccentricity: 0.017, erosionIters: 10, erosionStrength: 1, riverDensity: 1, coupled: true, year: PRESENT_YEAR, historyYears: 300,
     atmosphere: 'breathable', temperature: 'temperate', biosphere: 'miscible', population: 'millions', tech: 3, tags: [], wwnTags: [],
     tidalLock: false, star: null, record: null,
@@ -65,7 +56,6 @@ export function planetfallYears(P) {
  * @param {ReturnType<typeof defaultParams>} P
  */
 export function applyWorldRules(P) {
-  P.res = gridLevel(P.res);
   const atm = byKey(ATMOSPHERE, P.atmosphere), tmp = byKey(TEMPERATURE, P.temperature);
   const fx = mergeTagEffects([...P.tags]);
   P.fx = fx;

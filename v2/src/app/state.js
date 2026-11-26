@@ -1,6 +1,6 @@
 /** Application state and the operations on it. Views read `app` and listen on the bus; they never change it directly. */
 import { bus, toast, setProgress } from './core.js';
-import { paramsFromWorld, applyWorldRules } from '../world/params.js';
+import { paramsFromWorld, applyWorldRules, SIM_LEVEL } from '../world/params.js';
 import { simulate } from './sim-client.js';
 import { SectorEconomy } from '../economy/market.js';
 import { generateSector } from '../sector/generate.js';
@@ -36,7 +36,7 @@ export function paramsFor(worldId) {
   const P = paramsFromWorld(w);
   Object.assign(P, app.edits.get(worldId) ?? {});
   if (app.edits.get(worldId)?.landFrac !== undefined) P.landFracUserSet = true;
-  P.res = app.edits.get(worldId)?.res ?? app.defaultRes ?? 7;
+  P.res = SIM_LEVEL;
   return applyWorldRules(P);
 }
 
@@ -120,7 +120,7 @@ export async function simulateWorld(worldId = app.worldId) {
     });
     app.worlds.set(worldId, { W, P, at: Date.now() });
     // keep the last few simulations in memory
-    const keep = P.res >= 8 ? KEEP_WORLDS - 1 : KEEP_WORLDS;
+    const keep = KEEP_WORLDS;
     const order = [...app.worlds.entries()].sort((a, b) => a[1].at - b[1].at);
     while (order.length > keep) { const [id] = order.shift(); if (id !== worldId) app.worlds.delete(id); }
     app.economy?.setSimulated(worldId, W.economy);

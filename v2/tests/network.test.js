@@ -105,7 +105,7 @@ test('the network is the same every time it is built', PENDING, async () => {
   assert.equal(sig(a), sig(b));
 });
 
-test('a seed gives one world: every world is simulated at the same level', PENDING, () => {
+test('a seed gives one world: every world is simulated at the same level', () => {
   assert.equal(params.paramsFromWorld(base).res, params.SIM_LEVEL);
   assert.equal(params.RESOLUTIONS, undefined, 'there is no resolution to choose');
 });
