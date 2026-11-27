@@ -1,7 +1,7 @@
 /**
- * The works of a planet's past that plate boundaries do not explain, carried over from the legacy generator
- * (js/sim/tectonics.js): worn mountain belts deep inside continents, flood-basalt plateaus, rifts within a plate, table
- * mountains, spires, a collapse pit, and how hard the rock is. Each large one is recorded in `W.landforms`, so it can be
+ * The works of a planet's past that mountain belts do not explain, carried over from the legacy generator
+ * (js/sim/tectonics.js): the age of the crust, flood-basalt plateaus, rifts within a plate, table mountains, spires, a
+ * collapse pit, and how hard the rock is. Each large one is recorded in `W.landforms`, so it can be
  * named and shown.
  *
  * Heights are metres, distances kilometres.
@@ -21,19 +21,12 @@ function within(g, centre, radius, fn) {
 }
 
 /**
- * Old orogenies, worn low: ridged belts in the interiors of the oldest crust.
- * @param {Float32Array} elev metres, changed in place
- * @param {Float32Array} dOcean km from the ocean crust
- * @returns {Float32Array} crust age, billions of years (0 for ocean crust)
+ * The age of the continental crust, billions of years (0 for ocean crust): it sets how hard the old shields are.
  */
-export function ancientBelts(g, noise, P, elev, crust, dOcean) {
-  const age = new Float32Array(g.N), amp = P.freakGeology ? 1.6 : 1;
+export function crustAges(g, noise, crust) {
+  const age = new Float32Array(g.N);
   for (let c = 0; c < g.N; c++) {
-    if (!crust[c]) continue;
-    const x = g.x[c], y = g.y[c], z = g.z[c];
-    age[c] = clamp(1.8 + noise.fbm(x * 1.3 + 40, y * 1.3, z * 1.3, 3) * 1.6, 0.3, 3.8);
-    const inland = smoothstep(0, 350, dOcean[c]), old = smoothstep(1.5, 3, age[c]);
-    if (inland * old > 0) elev[c] += noise.ridged(x * 3 + 9, y * 3, z * 3, 4) ** 3 * 1100 * inland * old * amp;
+    if (crust[c]) age[c] = clamp(1.8 + noise.fbm(g.x[c] * 1.3 + 40, g.y[c] * 1.3, g.z[c] * 1.3, 3) * 1.6, 0.3, 3.8);
   }
   return age;
 }

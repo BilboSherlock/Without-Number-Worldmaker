@@ -113,6 +113,9 @@ const hazardLayers = HAZARDS.map((hz) => ({
   legend: () => rampLegend([[0, '#10151c'], [0.5, '#a3265c'], [1, '#fff2a0']], 'exposure', (v) => v.toFixed(1)),
 }));
 
+/** Colour of a belt by the square root of the million years it has been quiet. */
+const BELT_AGE = ramp([[0, '#ff5a3c'], [10, '#ffb347'], [20, '#c9d36a'], [32, '#5fb0a0'], [44, '#6a7fc0']]);
+
 export const LAYERS = [
   { id: 'satellite', name: 'Satellite (true colour)', group: 'Appearance', smooth: true, monthly: true, ocean: 'layer', shade: 0.85, colors: (W, m) => satellite(W, m),
     legend: (W) => ({ type: 'note', text: W.params.biosphere === 'immiscible' || W.params.biosphere === 'hybrid' ? `Native flora is ${PIGMENTS[starClass(W.params)][0][0]}-toned under this star; terran crops show green.` : 'Colour from bedrock, soil, vegetation, snow and ocean depth.' }) },
@@ -124,6 +127,9 @@ export const LAYERS = [
   { id: 'crust', name: 'Crust type and setting', group: 'Terrain', smooth: false, ocean: 'layer', shade: 0.4,
     colors: (W) => fill(W, (c) => rgb(['#14467a', '#2b7ab5', '#c9a35e', '#a8b27a', '#8a4b3c', '#d36b2e', '#b0577a', '#7a3aa8', '#071d3a', '#4a8fd0'][W.setting[c]])),
     legend: () => catLegend(SETTING_NAMES.map((n, i) => [n, rgb(['#14467a', '#2b7ab5', '#c9a35e', '#a8b27a', '#8a4b3c', '#d36b2e', '#b0577a', '#7a3aa8', '#071d3a', '#4a8fd0'][i])])) },
+  { id: 'belts', name: 'Mountain belts by age', group: 'Terrain', smooth: false, ocean: 'dim', shade: 0.9,
+    colors: (W) => fill(W, (c) => { const i = W.beltOf?.[c] ?? -1; return i >= 0 && W.beltDist[c] < W.belts[i].reach ? BELT_AGE(Math.sqrt(W.belts[i].quietMyr)) : rgb('#3a3f47'); }),
+    legend: () => rampLegend([[0, '#ff5a3c'], [10, '#ffb347'], [20, '#c9d36a'], [32, '#5fb0a0'], [44, '#6a7fc0']], 'Myr quiet', (v) => (v ? `${Math.round((v * v) / 100) / 10}k+` : 'now')) },
   { id: 'volcanism', name: 'Volcanism and orogeny', group: 'Terrain', smooth: true, ocean: 'dim', shade: 0.6,
     colors: (W) => fill(W, (c) => { const o = W.setting[c] === SETTING.OROGEN ? 0.55 : 0; return HEAT(clamp(Math.max(W.volc[c], o + W.boundary.strength[c] * 0.2 * (W.boundary.kind[c] === BOUNDARY.COLLISION ? 1 : 0)), 0, 1)); }),
     legend: () => rampLegend([[0, '#10151c'], [0.5, '#a3265c'], [1, '#fff2a0']], 'activity', (v) => v.toFixed(1)) },

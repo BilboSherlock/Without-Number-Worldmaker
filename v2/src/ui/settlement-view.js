@@ -56,16 +56,23 @@ function ensurePlan(entry) {
   return entry.plan;
 }
 
-/** The plan of a planet town, made on demand without changing view (the surface map's seamless zoom uses it). */
-export function townPlanFor(worldId, townId) {
+/** The settlement standing for a planet town, if it has been made on the world as now simulated. */
+export function townEntry(worldId, townId) {
+  const entry = app.settlements.find((s) => s.worldId === worldId && s.townId === townId);
+  return entry?.plan && entry.ctx.W === simulated(worldId) ? entry : null;
+}
+
+/** Make a planet town's settlement and plan, without changing view (the surface map builds the towns it comes to). */
+export function buildTown(worldId, townId) {
   let entry = app.settlements.find((s) => s.worldId === worldId && s.townId === townId);
+  const W = simulated(worldId), town = W?.cities[townId];
+  if (!town) return null;
   if (!entry) {
-    const W = simulated(worldId), town = W?.cities[townId];
-    if (!town) return null;
     entry = { key: `${worldId}#${townId}`, worldId, townId, input: { seed: `${W.params.seed}:${town.name}`, overrides: {}, locked: [], history: '' }, undo: [], redo: [] };
     app.settlements.push(build(entry));
-  }
-  return ensurePlan(entry);
+  } else if (entry.ctx.W !== W) build(entry); // the world has been simulated again since
+  ensurePlan(entry);
+  return entry;
 }
 
 export function openSettlementForTown(worldId, townId) {
@@ -222,6 +229,12 @@ function overview(e, S) {
 
 function mapPage(e, S) {
   const plan = ensurePlan(e);
+  // a town that stands on a planet has no map of its own: it is shown where it is, on the surface map
+  if (e.ctx.W && e.ctx.town && !plan.schematic) {
+    page = 'Overview';
+    bus.emit('cmd:showtown', { worldId: e.worldId, townId: e.ctx.town.id });
+    return;
+  }
   const canvas = h('canvas', { class: 'grab', style: { position: 'absolute', inset: 0, width: '100%', height: '100%' } });
   const ctl = h('div', { class: 'floatpanel', style: { top: '10px', left: '10px', width: '230px' } });
   const tl = S.founded, now = S.year;
@@ -255,9 +268,13 @@ function hover(hit, e) {
   else if (hit.type === 'ground') status(`${hit.water ? 'water' : 'ground'} · ${Math.round(hit.elev)} m above the water${hit.hex ? ` · ${hit.hex}` : ''}`);
 }
 
-function inspect(hit, e) {
+/** Describe a part of a town (a building, block, street, gate or place) in an inspector panel. */
+export function inspectTownPart(hit, e, target) { inspect(hit, e, target); }
+
+function inspect(hit, e, target = inspEl) {
   const p = e.plan, S = e.S;
-  clear(inspEl);
+  clear(target);
+  const inspEl = target; // the surface map's inspector or this view's
   if (!hit) { inspEl.append(h('p', { class: 'dim' }, 'Click the map to inspect a district, block, building, gate or place.')); return; }
   if (hit.type === 'building') {
     const b = p.buildings[hit.index], d = S.districts[b.district], site = b.site ? p.sites?.[b.siteId] : null, area = b.area ?? b.w * b.h;

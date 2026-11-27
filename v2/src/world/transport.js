@@ -88,12 +88,8 @@ function terrainDifficulty(W, P) {
   return d;
 }
 
-/** A link longer than this, as the crow flies, is left to sea and air. */
-const MAX_LINK_KM = 1700;
 /** Following a road already chosen costs this share of building anew. */
 const SHARED = 0.5;
-/** An extra link must cut the cost of the journey by at least this factor to be worth building. */
-const WORTH = 1.6;
 
 /** Cheapest way over the graph of links from one town to all others: costs, and the link by which each is reached. */
 function overLinks(next, start) {
@@ -111,60 +107,33 @@ function overLinks(next, start) {
 }
 
 /**
- * Which towns are joined. First a set that joins every town the land allows, nearest pairs first; then an extra link only
- * where the traffic is real and the way round is much dearer than a direct road. Last, every pair's demand is sent along its
- * cheapest way, which gives the traffic each link really carries.
+ * The roads history built (connections.js), traced over the terrain in the order they were built, so a later road follows
+ * an earlier one where it can. A road the ground does not allow is left out. Today's demand is then sent along the cheapest
+ * ways, which gives the traffic each one carries.
  */
-function chooseLinks(g, cities, landCost) {
+function traceLinks(g, W, cities, landCost) {
+  const at = new Map(cities.map((c, i) => [c.id, i]));
   const mass = g.components((c) => Number.isFinite(landCost(c, c, 1))).label;
-  const n = cities.length, shared = new Set(), key = (a, b) => (a < b ? a * g.N + b : b * g.N + a);
-  const pairs = [];
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-    const d = g.gc(cities[i].cell, cities[j].cell);
-    if (d <= MAX_LINK_KM) pairs.push({ i, j, d, grav: (cities[i].total * cities[j].total) / (d * d + 2500) });
-  }
+  const shared = new Set(), key = (a, b) => (a < b ? a * g.N + b : b * g.N + a);
   const cost = (a, b, km) => landCost(a, b, km) * (shared.has(key(a, b)) ? SHARED : 1);
   const along = (path, f) => { let sum = 0; for (let k = 1; k < path.length; k++) sum += f(path[k - 1], path[k], g.gc(path[k - 1], path[k])); return sum; };
-  const links = [], next = cities.map(() => []), degree = new Array(n).fill(0);
-  const route = (p) => {
-    const a = cities[p.i].cell, b = cities[p.j].cell;
-    if (mass && mass[a] >= 0 && mass[b] >= 0 && mass[a] !== mass[b]) return null;
-    return shortestPath(g, a, b, cost, p.d * 5, SHARED);
-  };
-  const add = (p, r) => {
-    // effort is what the journey costs a traveller, without the discount that applies only to building
-    const link = { a: cities[p.i].id, b: cities[p.j].id, i: p.i, j: p.j, path: r.path, km: p.d, grav: p.grav, effort: Math.max(1, along(r.path, landCost)), traffic: 0 };
+  const links = [], next = cities.map(() => []);
+  for (const way of (W.links ?? []).filter((l) => l.mode === 'road').sort((x, y) => x.built - y.built)) {
+    const i = at.get(way.a), j = at.get(way.b);
+    if (i === undefined || j === undefined) continue;
+    const a = cities[i].cell, b = cities[j].cell;
+    if (mass && mass[a] >= 0 && mass[b] >= 0 && mass[a] !== mass[b]) continue;
+    const d = g.gc(a, b), r = shortestPath(g, a, b, cost, d * 5, SHARED);
+    if (!r) continue;
+    const link = { a: way.a, b: way.b, path: r.path, km: d, built: way.built, effort: Math.max(1, along(r.path, landCost)), traffic: 0 };
     for (let k = 1; k < r.path.length; k++) shared.add(key(r.path[k - 1], r.path[k]));
     links.push(link);
-    next[p.i].push({ to: p.j, link }); next[p.j].push({ to: p.i, link });
-    degree[p.i]++; degree[p.j]++;
-  };
-
-  const parent = cities.map((_, i) => i);
-  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
-  for (const p of pairs.slice().sort((a, b) => a.d - b.d)) {
-    if (find(p.i) === find(p.j)) continue;
-    const r = route(p);
-    if (!r) continue;
-    parent[find(p.i)] = find(p.j); add(p, r);
+    next[i].push({ to: j, link }); next[j].push({ to: i, link });
   }
-
-  const joined = links.map((l) => l.grav).sort((a, b) => a - b), floor = joined[joined.length >> 1] ?? 0;
-  let extra = Math.round(n * 0.3);
-  for (const p of pairs.slice().sort((a, b) => b.grav - a.grav)) {
-    if (extra <= 0 || p.grav < floor) break;
-    if (p.d > 900 || degree[p.i] >= 4 || degree[p.j] >= 4 || find(p.i) !== find(p.j) || next[p.i].some((x) => x.to === p.j)) continue;
-    const r = route(p);
-    if (!r || overLinks(next, p.i).dist[p.j] < along(r.path, cost) * WORTH) continue;
-    add(p, r); extra--;
-  }
-
-  const demand = new Map(pairs.map((p) => [p.i * n + p.j, p.grav]));
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < cities.length; i++) {
     const { via } = overLinks(next, i);
-    for (let j = i + 1; j < n; j++) {
-      const load = demand.get(i * n + j);
-      if (!load) continue;
+    for (let j = i + 1; j < cities.length; j++) {
+      const load = (cities[i].total * cities[j].total) / (g.gc(cities[i].cell, cities[j].cell) ** 2 + 2500);
       for (let x = j; via[x]; x = via[x].from) via[x].link.traffic += load;
     }
   }
@@ -193,9 +162,9 @@ export function runTransport(W, P, rng) {
   W.transport = T;
   if (cities.length < 1) { T.access = new Float32Array(N).fill(Infinity); return; }
 
-  const links = chooseLinks(g, cities, landCost);
+  const links = traceLinks(g, W, cities, landCost);
   classify(tl, links);
-  T.roads = links.map((r) => ({ a: r.a, b: r.b, path: r.path, km: Math.round(r.km), cls: r.cls, traffic: r.traffic }));
+  T.roads = links.map((r) => ({ a: r.a, b: r.b, path: r.path, km: Math.round(r.km), cls: r.cls, traffic: r.traffic, built: r.built }));
 
   // where each of those roads really runs, on the true ground; a link the ground does not allow is not built
   const surface = surfaceOf(W), built = buildRoads(W, surface);
@@ -228,38 +197,19 @@ export function runTransport(W, P, rng) {
     return km * 0.22 * (1 - 0.35 * clamp(wind, -1, 1)) * seasonal;
   };
   if (P.hasOceans && tl >= 0.5) {
-    const sea = portCities.filter((c) => c.coastal);
-    const lanes = [];
-    for (let i = 0; i < sea.length; i++) for (let j = i + 1; j < sea.length; j++) {
-      const d = g.gc(sea[i].cell, sea[j].cell);
-      if (d > 7000 || d < 120) continue;
-      lanes.push({ i, j, d, grav: (sea[i].total * sea[j].total) / (d * d + 2500) });
-    }
-    lanes.sort((a, b) => b.grav - a.grav);
-    const par = sea.map((_, i) => i), f2 = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-    const picked = [];
     // which bodies of water each port opens on: ports that share none are never searched for
     const water = g.components((c) => W.elev[c] <= 0).label;
-    const waters = sea.map((c) => new Set([c.cell, ...g.neighbours(c.cell)].map((j) => water[j]).filter((k) => k >= 0)));
-    const attempt = (p) => {
-      if (![...waters[p.i]].some((k) => waters[p.j].has(k))) return null;
+    const waters = (c) => new Set([c.cell, ...g.neighbours(c.cell)].map((j) => water[j]).filter((k) => k >= 0));
+    const byId = new Map(cities.map((c) => [c.id, c]));
+    const ways = (W.links ?? []).filter((l) => l.mode === 'sea' && byId.has(l.a) && byId.has(l.b)).sort((x, y) => x.built - y.built);
+    for (const way of ways) {
+      if (T.seaLanes.length >= 90) break;
+      const a = byId.get(way.a), b = byId.get(way.b), d = g.gc(a.cell, b.cell), mine = waters(b);
+      if (![...waters(a)].some((k) => mine.has(k))) continue;
       // steered a little harder than the strict bound: a following wind could save some of this, rarely much
-      const r = shortestPath(g, sea[p.i].cell, sea[p.j].cell, seaCost, p.d * 0.22 * 3, 0.2);
-      return r ? { a: sea[p.i].id, b: sea[p.j].id, path: r.path, km: Math.round(p.d) } : null;
-    };
-    let tries = 0;
-    for (const p of lanes) {
-      if (tries++ > 400) break;
-      if (f2(p.i) === f2(p.j)) continue;
-      const r = attempt(p);
-      if (r) { par[f2(p.i)] = f2(p.j); picked.push(r); }
+      const r = shortestPath(g, a.cell, b.cell, seaCost, d * 0.22 * 3, 0.2);
+      if (r) T.seaLanes.push({ a: a.id, b: b.id, path: r.path, km: Math.round(d), built: way.built });
     }
-    for (const p of lanes.slice(0, Math.max(3, sea.length >> 1))) {
-      if (picked.some((r) => (r.a === sea[p.i].id && r.b === sea[p.j].id))) continue;
-      const r = attempt(p);
-      if (r) picked.push(r);
-    }
-    T.seaLanes = picked;
   }
 
   /* air and shuttle links */

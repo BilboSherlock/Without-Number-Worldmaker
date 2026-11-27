@@ -16,6 +16,7 @@ import { clamp, smoothstep } from '../kernel/math.js';
 import { BIOMES, BIOME } from '../data/earth.js';
 import { surfaceOf, hashInt, unit, WATER } from './field.js';
 import { solve } from './wfc.js';
+import { townAt, TOWN } from './towns.js';
 
 export const COVER = [
   ['Deep water', '#123a66'], ['Shallow water', '#2f6f9f'], ['Beach and bank', '#d9cc9c'], ['Bare rock', '#7d756c'], ['Scree', '#968d80'], ['Snow', '#eef3f7'], ['Ice', '#d4e6f2'],
@@ -249,6 +250,9 @@ export class Cover {
     }
     const s = this.surface.sample(own.p, 4, this.tmp);
     if (s.water || s.riverDist < s.riverWidth / 2 + own.radius) return null;
+    // nothing wild stands on a town's streets, roofs, yards or fields; its open ground may keep its trees
+    const built = townAt(this.surface, own.p);
+    if (built && built.kind !== TOWN.PARK) return null;
     const road = this.surface.nearestLine('road', own.p, 12 + own.radius, 4);
     return road && road.d < road.seg.wa / 2 + own.radius ? null : own;
   }

@@ -11,7 +11,9 @@ import { townPosition } from '../surface/siting.js';
 import { GroundRenderer, DETAIL_LAYERS, drawLines, drawObjects, drawHexGrid, drawScaleBar, hexPath, hexLevelFor } from './surface-render.js';
 import { layerById, layerColors, oceanColor, LAYERS } from './layers.js';
 import { BIOMES } from '../data/earth.js';
-import { drawPlanOnSurface } from './settlement-map.js';
+import { paintPlan, paintLabels, hitPlan, ALL_LAYERS } from './town-paint.js';
+import { surfaceOf } from '../surface/field.js';
+import { placeTown } from '../surface/towns.js';
 import { GLRenderer } from './gl-map.js';
 
 const HALF_PI = Math.PI / 2;
@@ -24,7 +26,8 @@ export const OVERLAYS = [
 export class PlanetMap {
   /**
    * @param {HTMLCanvasElement} canvas
-   * @param {{onHover?: Function, onClick?: Function, onView?: Function}} hooks
+   * @param {{onHover?: Function, onClick?: Function, onView?: Function, getTown?: Function, onTowns?: Function}} hooks
+   *   `getTown(id, build)` gives `{plan, S}` for a town, or null until it is made; `onTowns(list)` hears which towns are drawn
    */
   constructor(canvas, hooks = {}) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d');
@@ -33,6 +36,9 @@ export class PlanetMap {
     this.view = { lon: 0, lat: 0, zoom: 1 };
     this.overlays = new Set(OVERLAYS.filter((o) => o[2]).map((o) => o[0]));
     this.selection = null; this.focus = null;
+    // how towns are shown where they are close enough to see: they are part of this map, not a view of their own
+    this.townStyle = { fill: 'none', layers: new Set(ALL_LAYERS.filter((l) => l !== 'hexes' && l !== 'lots')), year: Infinity, selected: null };
+    this.placed = []; this.drawnTowns = [];
     this.buf = document.createElement('canvas'); this.bctx = this.buf.getContext('2d');
     this.moving = false; this.dirty = true; this.pending = false; this.idleTimer = 0;
     this.ground = new GroundRenderer(() => this.invalidate());
@@ -55,9 +61,16 @@ export class PlanetMap {
     this.W = W;
     this.prep = W ? prepare(W) : null;
     this.colorsKey = null; this.glKey = null; this.hex = null;
+    this.townStyle.year = Infinity; this.townStyle.selected = null; this.drawnTowns = []; this.placed = [];
     this.ground.cancel();
     if (W && this.gl) this.gl.setElevation(W.grid, W.elev);
     this.fit();
+  }
+
+  /** Show the world as it stood in a year of its history (the present when at or past its last). */
+  setYear(year) {
+    this.townStyle.year = this.W && year < this.W.endYear ? year : Infinity;
+    this.invalidate();
   }
 
   setLayer(id, month = this.month) { this.layerId = id; this.month = month; this.invalidate(); }
@@ -300,11 +313,12 @@ export class PlanetMap {
     const dpr = this.dpr ?? 1, z = this.view.zoom, flat = this.projection === 'flat';
     const pxPerCell = (flat ? this.scale : (Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * z) * W.grid.step;
     const proj = this.proj();
+    this.#placeTowns(proj);
     // closer than a simulation hex, the ground comes from the continuous surface
     // it fades in over a range of zoom rather than switching on
     const fade = DETAIL_LAYERS.has(this.layerId) ? smoothstep(14, 24, pxPerCell) : 0, detail = fade > 0;
     if (detail) {
-      if (!this.moving) this.ground.request([this.layerId, this.month, this.projection, proj.width, proj.height, this.view.lat, this.view.lon, this.view.zoom].join(), W, proj, this.layerId, this.month);
+      if (!this.moving) this.ground.request([this.layerId, this.month, this.projection, proj.width, proj.height, this.view.lat, this.view.lon, this.view.zoom].join(), W, proj, this.layerId, this.month, this.townStyle.year);
       this.ground.draw(ctx, proj, this.layerId, this.month, fade);
     } else this.ground.cancel();
     ctx.save();
@@ -326,8 +340,8 @@ export class PlanetMap {
     }
     if (on.has('rivers')) drawLines(ctx, W, proj, 'river', dpr);
     if (detail) drawObjects(ctx, W, proj, this.objects, !this.moving);
-    if (on.has('roads')) drawLines(ctx, W, proj, 'road', dpr);
-    if (on.has('sea')) { ctx.setLineDash([6 * dpr, 5 * dpr]); ctx.strokeStyle = 'rgba(140,210,255,0.8)'; ctx.lineWidth = dpr * 1.2; ctx.beginPath(); for (const path of prep.sea) { let first = true, px0 = 0; for (let i = 0; i < path.length; i += 2) { const p = P(path[i], path[i + 1]); if (!p[2] || (flat && !first && Math.abs(p[0] - px0) > this.canvas.width / 2)) { first = true; continue; } first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; px0 = p[0]; } } ctx.stroke(); ctx.setLineDash([]); }
+    if (on.has('roads')) drawLines(ctx, W, proj, 'road', dpr, this.townStyle.year);
+    if (on.has('sea')) { ctx.setLineDash([6 * dpr, 5 * dpr]); ctx.strokeStyle = 'rgba(140,210,255,0.8)'; ctx.lineWidth = dpr * 1.2; ctx.beginPath(); for (const path of prep.sea) { if (path.built > this.townStyle.year) continue; let first = true, px0 = 0; for (let i = 0; i < path.length; i += 2) { const p = P(path[i], path[i + 1]); if (!p[2] || (flat && !first && Math.abs(p[0] - px0) > this.canvas.width / 2)) { first = true; continue; } first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; px0 = p[0]; } } ctx.stroke(); ctx.setLineDash([]); }
     if (on.has('air')) { ctx.setLineDash([2 * dpr, 6 * dpr]); ctx.strokeStyle = 'rgba(255,230,140,0.7)'; ctx.lineWidth = dpr; ctx.beginPath(); for (let i = 0; i < prep.air.length; i += 4) { const s = seg(prep.air, i); if (s && inView(s[0][0], s[0][1])) { ctx.moveTo(s[0][0], s[0][1]); ctx.lineTo(s[1][0], s[1][1]); } } ctx.stroke(); ctx.setLineDash([]); }
     if (on.has('wind')) {
       ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = dpr; ctx.beginPath();
@@ -349,15 +363,23 @@ export class PlanetMap {
     if (on.has('ruins')) for (const d of prep.ruins) dot(d.lat, d.lon, 3.4 * dpr, 'rgba(210,190,160,0.95)', 'rgba(60,40,20,.9)', 's');
     if (on.has('sites')) for (const d of prep.sites) dot(d.lat, d.lon, 4 * dpr, d.color, '#fff', 'd');
     if (on.has('ports')) for (const d of prep.ports) dot(d.lat, d.lon, 3.2 * dpr, '#6ec6ff', '#0b2447', 's');
-    if (on.has('cities')) this.#drawTowns(ctx);
+    this.#drawTowns(ctx, proj);
     if (on.has('cities')) {
       ctx.font = `${Math.round(11 * dpr)}px ${getComputedStyle(this.canvas).fontFamily || 'sans-serif'}`; ctx.textBaseline = 'middle';
       this.hitCities = [];
       const maxRank = 14 + 10 * z ** 1.5;
+      const year = this.townStyle.year;
       for (const c of prep.cities) {
         const sel = this.selection === c.id;
-        if (c.rank > maxRank && !sel) continue;
-        const r = (1.8 + 1.15 * Math.log10(c.pop + 10)) * dpr * clamp(0.75 + pxPerCell / 40, 0.8, 1.8);
+        if (c.founded > year || (c.rank > maxRank && !sel)) continue;
+        const r = (1.8 + 1.15 * Math.log10(popIn(c, year) + 10)) * dpr * clamp(0.75 + pxPerCell / 40, 0.8, 1.8);
+        // a town drawn street by street needs no dot, only its name above it
+        const open = this.drawnTowns.find((t) => t.placed.town.id === c.id);
+        if (open) {
+          const at = P(c.lat, c.lon), lift = Math.min(open.placed.plan.R * open.k, this.canvas.height * 0.45);
+          if (at[2] && on.has('labels')) { ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillText(c.name, at[0] + 1, at[1] - lift + 1); ctx.fillStyle = '#fff'; ctx.fillText(c.name, at[0], at[1] - lift); }
+          continue;
+        }
         const p = dot(c.lat, c.lon, Math.min(r, 14 * dpr), c.capital ? '#ffd24a' : '#ffffff', sel ? '#ff5a5a' : 'rgba(0,0,0,.85)', c.capital ? 'd' : 'c');
         if (!p) continue;
         this.hitCities.push({ x: p[0], y: p[1], r: Math.max(8 * dpr, r), id: c.id });
@@ -382,24 +404,71 @@ export class PlanetMap {
     ctx.restore();
   }
 
-  /** Towns whose street plan is big enough on screen open out of their dots (flat projection). New plans wait for a still view. */
-  #drawTowns(ctx) {
+  /**
+   * Put on the surface every town big enough on screen to be seen as more than a dot, asking for its plan if need be (new
+   * plans wait for a still view). Placed towns are part of the ground from then on.
+   */
+  #placeTowns(proj) {
     const get = this.hooks.getTown, W = this.W;
-    if (!get || this.projection !== 'flat') return;
-    const ky = this.scaleY / (W.grid.R * 1000), dpr = this.dpr ?? 1;
+    this.placed = [];
+    if (!get) return;
+    const surface = surfaceOf(W), dpr = this.dpr ?? 1;
     for (const c of this.prep.cities) {
-      const est = Math.min(1500, Math.max(70, Math.sqrt(c.pop / 0.015 / Math.PI)));
-      if (est * 2 * ky < 110 * dpr) continue;
-      const p = this.project(c.lat, c.lon), m = est * 2 * ky;
-      if (p[0] < -m || p[1] < -m || p[0] > this.canvas.width + m || p[1] > this.canvas.height + m) continue;
-      const plan = get(c.id, !this.moving);
-      if (!plan || plan.schematic) continue;
-      const kx = this.scale / (W.grid.R * 1000 * Math.max(0.05, Math.cos(c.lat)));
-      ctx.save();
-      ctx.translate(p[0], p[1]); ctx.scale(kx, ky); ctx.translate(-plan.width / 2, -plan.height / 2); // the frame is centred on the town
-      drawPlanOnSurface(ctx, plan, kx, ky, dpr);
-      ctx.restore();
+      const town = W.cities[c.id];
+      if (town.founded > this.townStyle.year) continue;
+      const radius = Math.max(70, Math.sqrt(c.pop / 0.015 / Math.PI)), px = radius / proj.mpp;
+      if (px * 2 < 60 * dpr) continue;
+      const [x, y, visible] = this.project(c.lat, c.lon), margin = px * 3 + 100;
+      if (!visible || x < -margin || y < -margin || x > this.canvas.width + margin || y > this.canvas.height + margin) continue;
+      const entry = get(c.id, !this.moving);
+      if (!entry) continue;
+      const placed = placeTown(surface, town, entry.plan, entry.S);
+      if (placed) this.placed.push(placed);
     }
+  }
+
+  /**
+   * The placed towns' streets, buildings, walls and names, through the same projection as the ground. A town covers so
+   * little of the planet that the projection is a plain linear map across what of it is in view; it is taken at the
+   * middle of the view, so it is exact where the eye is.
+   */
+  #drawTowns(ctx, proj) {
+    this.drawnTowns = [];
+    const dpr = this.dpr ?? 1, style = this.townStyle;
+    for (const placed of this.placed) {
+      const plan = placed.plan, near = placed.toPlan(proj.centre) ?? [plan.core.x, plan.core.y];
+      const ax = clamp(near[0], 0, plan.width), ay = clamp(near[1], 0, plan.height), step = 100;
+      const o = proj.project(placed.toVec(ax, ay)), ex = proj.project(placed.toVec(ax + step, ay)), ey = proj.project(placed.toVec(ax, ay + step));
+      if (!o[2]) continue;
+      const a = (ex[0] - o[0]) / step, b = (ex[1] - o[1]) / step, c = (ey[0] - o[0]) / step, d = (ey[1] - o[1]) / step, k = Math.sqrt(Math.abs(a * d - b * c));
+      if (k * plan.R * 2 < 90 * dpr) continue; // from here the ground's own pixels show the town
+      const selected = style.selected?.town === placed.town.id ? style.selected.hit : null;
+      ctx.save();
+      ctx.setTransform(a, b, c, d, o[0] - a * ax - c * ay, o[1] - b * ax - d * ay);
+      paintPlan(ctx, plan, placed.S, { k, dpr, fill: style.fill, layers: style.layers, year: style.year, selected });
+      ctx.restore();
+      this.drawnTowns.push({ placed, k });
+      if (style.layers.has('labels') && k > 0.3) {
+        const font = getComputedStyle(this.canvas).fontFamily || 'sans-serif';
+        paintLabels(ctx, plan, placed.S, { k, dpr, year: style.year, layers: style.layers, width: this.canvas.width, height: this.canvas.height, font, toScreen: (x, y) => proj.project(placed.toVec(x, y)) });
+        ctx.font = `${Math.round(11 * dpr)}px ${font}`; ctx.textBaseline = 'middle';
+      }
+    }
+    this.hooks.onTowns?.(this.drawnTowns);
+  }
+
+  /** What part of a drawn town is under a screen point: its building, street, block, gate or place. */
+  townHit(clientX, clientY) {
+    if (!this.drawnTowns.length) return null;
+    const rect = this.canvas.getBoundingClientRect(), s = this.canvas.width / rect.width, v = this.proj().unproject((clientX - rect.left) * s, (clientY - rect.top) * s);
+    if (!v) return null;
+    for (const { placed, k } of this.drawnTowns) {
+      const q = placed.toPlan(v);
+      if (!q) continue;
+      const hit = hitPlan(placed.plan, q[0], q[1], k, this.townStyle.year);
+      if (hit && (hit.type !== 'ground' || placed.at(q[0], q[1], this.townStyle.year))) return { placed, hit };
+    }
+    return null;
   }
 
   /* ---------- interaction ---------- */
@@ -424,11 +493,11 @@ export class PlanetMap {
           else { const rad = (Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * this.view.zoom; this.view.lon = wrapLon(drag.lon - (dx * k) / rad / Math.max(0.2, Math.cos(this.view.lat))); this.view.lat = clamp(drag.lat + (dy * k) / rad, -HALF_PI * 0.98, HALF_PI * 0.98); }
           this.moving = true; this.invalidate(); settle(); this.hooks.onView?.(this.view);
         }
-      } else this.hooks.onHover?.(this.pick(e.clientX, e.clientY), e);
+      } else this.hooks.onHover?.(this.pick(e.clientX, e.clientY), e, this.townHit(e.clientX, e.clientY));
     });
     c.addEventListener('pointerup', (e) => {
       c.classList.remove('grabbing');
-      if (drag && !drag.moved) this.hooks.onClick?.(this.pick(e.clientX, e.clientY), e, this.#hitCity(e));
+      if (drag && !drag.moved) this.hooks.onClick?.(this.pick(e.clientX, e.clientY), e, this.#hitCity(e), this.townHit(e.clientX, e.clientY));
       drag = null;
     });
     c.addEventListener('pointerleave', () => this.hooks.onHover?.(null));
@@ -459,6 +528,22 @@ export class PlanetMap {
 /* ---------- helpers ---------- */
 
 
+/** A town's people in a year: its share, then, of the people it has now. */
+function popIn(c, year) {
+  const curve = c.curve;
+  if (!Number.isFinite(year) || curve.length < 2) return c.pop;
+  const now = curve.at(-1)[1] || 1;
+  let before = curve[0];
+  for (const point of curve) {
+    if (point[0] >= year) {
+      const t = point[0] === before[0] ? 1 : clamp((year - before[0]) / (point[0] - before[0]), 0, 1);
+      return (c.pop * (before[1] + (point[1] - before[1]) * t)) / now;
+    }
+    before = point;
+  }
+  return c.pop;
+}
+
 /** Precompute the vector overlays of a world as flat arrays of latitude/longitude. */
 function prepare(W) {
   const g = W.grid, P = W.params, N = g.N;
@@ -484,7 +569,7 @@ function prepare(W) {
   const pathLL = (cells) => { const a = []; for (const c of cells) a.push(g.lat[c], g.lon[c]); return a; };
   const T = W.transport;
   if (T) {
-        for (const l of T.seaLanes) out.sea.push(pathLL(l.path));
+        for (const l of T.seaLanes) out.sea.push(Object.assign(pathLL(l.path), { built: l.built ?? 0 }));
     for (const a of T.air) { const ca = W.cities[a.a], cb = W.cities[a.b]; if (ca && cb) out.air.push(...townPosition(W, ca), ...townPosition(W, cb)); }
     out.air = Float32Array.from(out.air);
     for (const p of T.ports) { const c = W.cities[p.city]; if (c) { const [lat, lon] = townPosition(W, c); out.ports.push({ lat, lon }); } }
@@ -493,7 +578,7 @@ function prepare(W) {
   const coarse = new HexSphereGrid(3, g.R); // one arrow per hex of level 3
   for (let i = 0; i < coarse.N; i++) { const c = g.cellAt(coarse.x[i], coarse.y[i], coarse.z[i]); out.wind.push(g.lat[c], g.lon[c], W.windU[c], W.windV[c]); }
   out.wind = Float32Array.from(out.wind);
-  (W.aliveCities ?? []).forEach((c, rank) => out.cities.push({ id: c.id, name: c.name, lat: townPosition(W, c)[0], lon: townPosition(W, c)[1], pop: c.pop, rank, capital: c.roles.includes('capital') }));
+  (W.aliveCities ?? []).forEach((c, rank) => out.cities.push({ id: c.id, name: c.name, lat: townPosition(W, c)[0], lon: townPosition(W, c)[1], pop: c.pop, rank, capital: c.roles.includes('capital'), founded: c.founded, curve: c.curve ?? [] }));
   const depColor = { iron: '#b04a3c', copper: '#d9843c', tin: '#9aa7b3', nickel: '#8fd0c0', gold: '#ffd24a', gems: '#d36bd6', diamond: '#bfefff', coal: '#222', oil: '#111', bauxite: '#c0654a', uranium: '#7be25d', salt: '#fff', lithium: '#e6a3ff', sulfur: '#f2ee4a', rareearth: '#ff7aa8', geothermal: '#ff5a3c', ice: '#cfe8ff' };
   for (const d of W.deposits ?? []) out.deposits.push({ lat: g.lat[d.cell], lon: g.lon[d.cell], color: depColor[d.type] ?? '#fff' });
   for (const r of W.ruins ?? []) out.ruins.push({ lat: g.lat[r.cell], lon: g.lon[r.cell] });

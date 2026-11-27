@@ -21,11 +21,14 @@ export function defaultParams() {
     seed: 'world', name: 'Unnamed', res: SIM_LEVEL, radius: 6371, plates: 14, plateSpeed: 1, landFrac: 0.3, tilt: 23.4, dayLength: 24,
     eccentricity: 0.017, erosionIters: 10, erosionStrength: 1, riverDensity: 1, coupled: true, year: PRESENT_YEAR, historyYears: 300,
     atmosphere: 'breathable', temperature: 'temperate', biosphere: 'miscible', population: 'millions', tech: 3, tags: [], wwnTags: [],
-    tidalLock: false, star: null, record: null,
+    tidalLock: false, star: null, record: null, gravity: 1,
     // derived by `applyWorldRules`
     pressure: 1, breathable: true, baseTemp: 0, hasOceans: true, landWater: 1, precipMul: 1,
   };
 }
+
+/** Surface gravity, in standard gravities, behind the vault's words for it. */
+export const GRAVITY = { Low: 0.55, Moderate: 1, Heavy: 1.5 };
 
 /** Merge the physical effects of a set of world tags (numbers take the maximum, strings the first). */
 export function mergeTagEffects(tagNames) {
@@ -110,6 +113,7 @@ function applyRecord(P) {
   if (e.pop >= 0 && e.pop !== null) P.popTarget = e.pop;
   P.regionTarget = e.regions || 0;
   if (e.bio === 'Hostile') P.hostileBio = true;
+  P.gravity = GRAVITY[e.gravity] ?? 1;
 }
 
 /** Slider defaults implied by the record (run once when a world is loaded). */

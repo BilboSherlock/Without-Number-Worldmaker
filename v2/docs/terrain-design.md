@@ -1,6 +1,6 @@
 # Design: terrain first, hexes over it
 
-Status: licence settled (GPL-3.0, option B allowed). Steps are being built in order.
+Status: licence settled (GPL-3.0, option B). Steps are being built in order.
 
 ## Progress
 
@@ -9,7 +9,7 @@ Status: licence settled (GPL-3.0, option B allowed). Steps are being built in or
 | 0 Reference pictures | v2's own pictures only (`tests/tools/maps.mjs`). Legacy and Orogen pictures are not made yet. |
 | 1 Climate on level 6 | Done. Land temperature differs by under 0.2 degrees on average; annual rain correlates 0.91 to 0.97 with the full-grid result. |
 | 2 Finer mesh | Partly. The whole pipeline runs on level 8 (655,362 cells); worlds take 15 to 25 s. Coasts and uplands are roughened and continents are mostly dry. The mesh is not jittered, and hexes still equal cells at level 8 rather than summarising a finer mesh. |
-| 3 Legacy extras and rock hardness | Done early, on the present grid. The records and synthesis of step 3 are not started. |
+| 3 Records and synthesis | First version done (`world/belts.js`): mountain belts, today's and old, recorded with kind and age and raised from the records, with cross-sections adapted from Orogen. Legacy extras and rock hardness restored. Not yet recorded: basins, shields, margins and hotspot tracks as their own records; the ridges are simple bands, not Orogen's. |
 | 4, 5, 6 | Not started. |
 
 ## What was asked
@@ -100,7 +100,7 @@ World Orogen is under **GPL-3.0**. Maps made with it are free to use; its code i
 
 Techniques are free to use under either. Our own legacy code can be ported under either. I recommend **A**, because B cannot be undone once code is mixed in. If you are happy for Worldmaker to be GPL-3.0, B is a sound choice. This is not legal advice.
 
-Note: the legacy README and both apps' credits say no Orogen code is included. Option B would change them.
+Option B was chosen. Code adapted from Orogen is listed in [NOTICE.md](../../NOTICE.md); the legacy app contains none.
 
 ## Order of work
 

@@ -1,4 +1,5 @@
 /** Inspector content for the surface: a map cell, a settlement of the planet, and the world as a whole. */
+import { BELT_NAMES } from '../world/belt-profiles.js';
 import { h, kv, bar, sparkline, sectionTitle } from '../app/core.js';
 import { fmtCompact, fmtInt, DEG } from '../kernel/math.js';
 import { fmtLatLon, llToVec, addressOf, formatAddress, levelForKm, spacingKm } from '../kernel/hexgrid.js';
@@ -15,6 +16,19 @@ import { MONTHS } from '../render/layers.js';
 const sign = (v) => (v >= 0 ? '+' : '');
 
 /** Everything the simulation knows about one cell. */
+/** The ways into a town and how well it is placed for trade, in words. */
+function connectionsOf(W, town) {
+  const mine = (W.links ?? []).filter((l) => l.a === town.id || l.b === town.id);
+  const roads = mine.filter((l) => l.mode === 'road'), sea = mine.filter((l) => l.mode === 'sea');
+  if (!mine.length) return 'none: no road or sea route reaches it';
+  const first = Math.min(...mine.map((l) => l.built)), r = town.reach ?? 0;
+  const standing = r > 1.5 ? 'very well placed for trade' : r > 0.9 ? 'well enough placed' : r > 0.4 ? 'out of the way' : 'remote';
+  return [roads.length ? `${roads.length} road${roads.length > 1 ? 's' : ''}` : null, sea.length ? `${sea.length} sea route${sea.length > 1 ? 's' : ''}` : null, `since ${first}`, standing].filter(Boolean).join(', ');
+}
+
+/** What raised the ground here, in words. */
+const beltText = (belt, km) => `${BELT_NAMES[belt.type]}, ${belt.present ? 'still rising' : `quiet for ${belt.quietMyr} million years`}, ${Math.round(km)} km from its front`;
+
 export function cellInspector(W, c, at = null) {
   const g = W.grid, P = W.params, N = g.N, land = !P.hasOceans || W.elev[c] > 0;
   const el = h('div', { class: 'insp' });
@@ -23,6 +37,7 @@ export function cellInspector(W, c, at = null) {
   const t = (m) => W.tempM[m * N + c], p = (m) => W.precipM[m * N + c];
   const sec = h('section', sectionTitle('Place'), kv([
     ['Tectonic setting', SETTING_NAMES[W.setting[c]]], ['Plate', `${W.plates[W.plate[c]].name ?? W.plates[W.plate[c]].id} (${W.crust[c] ? 'continental' : 'oceanic'})`],
+    W.beltOf?.[c] >= 0 ? ['Mountain belt', beltText(W.belts[W.beltOf[c]], W.beltDist[c])] : null,
     W.boundary.dist[c] < 400 ? ['Nearest boundary', `${BOUNDARY_NAMES[W.boundary.kind[c]]}, ${Math.round(W.boundary.dist[c])} km`] : null,
     land ? ['Bedrock', ROCKS[W.rock[c]].name] : null, land ? ['Soil', `${SOILS[W.soil[c]].name} (fertility ${W.fertility[c].toFixed(2)})`] : null, ['Slope', `${(W.slope[c] * 100).toFixed(1)}%`],
   ].filter(Boolean)));
@@ -73,7 +88,7 @@ export function townInspector(W, town, { onOpen, onZoom }) {
     h('h1', town.name), h('div', { class: 'sub' }, `${town.alive ? `${fmtInt(town.pop)} people` : 'ruin'} · founded ${town.founded}${town.origin ? ` (${town.origin})` : ''}`),
     h('div', { class: 'row tight' }, h('button', { class: 'btn primary', onclick: onOpen }, 'Open settlement'), h('button', { class: 'btn', onclick: onZoom }, 'Show on map')),
     h('div', { class: 'statgrid' }, ...[[fmtCompact(town.pop), 'in the town'], [fmtCompact(town.total), 'in its region'], [town.rank + 1, 'rank']].map(([v, l]) => h('div', { class: 'stat' }, h('b', String(v)), h('span', l)))),
-    kv([['Polity', pol ? `${pol.name} (${pol.government})` : '—'], ['Culture', cul ? `${cul.name}; ${cul.religionName}` : '—'], ['Roles', town.roles.join(', ')], ['Why here', (town.advantages ?? []).join(', ') || 'good land'], ['Facilities', (town.facilities ?? []).join(', ')], ['Location', fmtLatLon(...townPosition(W, town))], ['Hex', formatAddress(addressOf(levelForKm(1, g.R), ...llToVec(...townPosition(W, town))))],
+    kv([['Polity', pol ? `${pol.name} (${pol.government})` : '—'], ['Culture', cul ? `${cul.name}; ${cul.religionName}` : '—'], ['Roles', town.roles.join(', ')], ['Why here', (town.advantages ?? []).join(', ') || 'good land'], ['Connections', connectionsOf(W, town)], ['Facilities', (town.facilities ?? []).join(', ')], ['Location', fmtLatLon(...townPosition(W, town))], ['Hex', formatAddress(addressOf(levelForKm(1, g.R), ...llToVec(...townPosition(W, town))))],
       ['Peak', town.peak > town.total * 1.05 ? `${fmtCompact(town.peak)} in ${town.peakYear}` : ''], ['Community tag', town.communityTag ? `${town.communityTag.name}: ${town.communityTag.summary}` : ''], ['Starport access', town.access !== undefined && Number.isFinite(town.access) ? `${town.access.toFixed(0)} h` : '']]),
     events.length ? h('section', sectionTitle('Chronicle'), h('ul', { class: 'small' }, events.map((e) => h('li', h('b', String(e.year)), ` ${e.text}`)))) : null);
 }

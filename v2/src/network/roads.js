@@ -233,10 +233,10 @@ export function buildRoads(W, S) {
 
   // route in order of importance, so lesser roads join greater ones
   const roads = (W.transport?.roads ?? []).slice().sort((a, b) => b.cls - a.cls || b.traffic - a.traffic);
-  const points = new Map(), links = new Map(); // key → point; key → neighbour key → class
-  const join = (u, v, cls) => {
-    const m = links.get(u) ?? links.set(u, new Map()).get(u);
-    m.set(v, Math.max(m.get(v) ?? 0, cls));
+  const points = new Map(), links = new Map(); // key → point; key → neighbour key → {cls, built}
+  const join = (u, v, cls, built) => {
+    const m = links.get(u) ?? links.set(u, new Map()).get(u), had = m.get(v);
+    m.set(v, { cls: Math.max(had?.cls ?? 0, cls), built: Math.min(had?.built ?? Infinity, built) });
   };
   const refused = [];
   for (const road of roads) {
@@ -244,16 +244,16 @@ export function buildRoads(W, S) {
     if (!way) { refused.push(road); continue; }
     for (let i = 0; i < way.length; i++) {
       points.set(way[i].key, way[i]);
-      if (i && way[i].key !== way[i - 1].key) { join(way[i - 1].key, way[i].key, road.cls); join(way[i].key, way[i - 1].key, road.cls); }
+      if (i && way[i].key !== way[i - 1].key) { join(way[i - 1].key, way[i].key, road.cls, road.built ?? 0); join(way[i].key, way[i - 1].key, road.cls, road.built ?? 0); }
     }
   }
 
-  // chains between towns, junctions and changes of class are the edges
+  // chains between towns, junctions and changes of class or age are the edges
   const isNode = (k) => {
     const m = links.get(k);
     if (points.get(k).town !== undefined || m.size !== 2) return true;
     const [a, b] = m.values();
-    return a !== b;
+    return a.cls !== b.cls || a.built !== b.built;
   };
   const done = new Set(), nodes = [], nodeId = new Map(), edges = [];
   const node = (k) => {
@@ -264,7 +264,7 @@ export function buildRoads(W, S) {
   const pair = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   for (const start of links.keys()) {
     if (!isNode(start)) continue;
-    for (const [first, cls] of links.get(start)) {
+    for (const [first, { cls, built }] of links.get(start)) {
       if (done.has(pair(start, first))) continue;
       const chain = [start, first];
       done.add(pair(start, first));
@@ -277,7 +277,7 @@ export function buildRoads(W, S) {
       const flat = new Float64Array(line.length * 3);
       line.forEach((v, i) => flat.set(v, i * 3));
       const { structures, length } = structuresOf(S, line, tl);
-      edges.push({ kind: cls >= 3 ? 'rail' : 'road', cls: clamp(cls, 1, 4), a: node(chain[0]), b: node(chain.at(-1)), points: flat, structures, length });
+      edges.push({ kind: cls >= 3 ? 'rail' : 'road', cls: clamp(cls, 1, 4), built, a: node(chain[0]), b: node(chain.at(-1)), points: flat, structures, length });
     }
   }
   return { nodes, edges, refused };

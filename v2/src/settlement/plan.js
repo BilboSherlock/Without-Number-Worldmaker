@@ -103,7 +103,7 @@ export function generatePlan(S, ctx) {
       }
       elev[i] = z;
   }
-  Object.assign(plan, { elev, water, marsh, biome: W && town ? W.biome[town.cell] : ground.biome });
+  Object.assign(plan, { elev, water, marsh, biome: W && town ? W.biome[town.cell] : ground.biome, naturalWater: water.slice() });
   // the gradient of each hex: a least-squares plane through its neighbours
   const slope = new Float32Array(N);
   for (let i = 0; i < N; i++) {
@@ -199,6 +199,13 @@ export function generatePlan(S, ctx) {
       }
       x = nx; y = ny; len += step;
       if (pts.length === 1 || len % (step * 3) < step) pts.push([x, y]);
+    }
+    // the street is drawn as chords between some of the steps, and a chord can clip a precinct that every step missed
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (cs * 0.5)));
+      let clipped = false;
+      for (let k = 1; k <= n && !clipped; k++) clipped = isReserved(lerp(ax, bx, k / n), lerp(ay, by, k / n));
+      if (clipped) { pts.length = i; break; }
     }
     if (pts.length < 2 || len < sp0 * 0.3) return null;
     const st = { id: streets.length, name: '', pts, cls, width: w, built: built ?? S.founded, parent };
@@ -433,7 +440,7 @@ function groundFromSurface(W, town, { elev, water, marsh, grid }) {
   const res = Math.max(2, grid.cs / 2), level = levelForKm((grid.cs * 4) / 1000, W.grid.R), levels = [];
   for (let i = 0; i < grid.n; i++) {
     const p = surface.offset(centre, grid.x[i] - grid.width / 2, grid.height / 2 - grid.y[i], frame);
-    const s = surface.sample(p, res, tmp);
+    const s = surface.natural(p, res, tmp); // a town is planned on the ground as nature left it, not on its own earthworks
     elev[i] = s.z;
     if (s.water) { water[i] = s.water === WATER.RIVER ? 2 : 1; if (!(i % 7)) levels.push(s.level); }
     else if (cover.classAt(level, p) === C.MARSH) marsh[i] = 1;

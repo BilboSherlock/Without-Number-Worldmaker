@@ -13,9 +13,10 @@ import { BIOMES } from '../data/earth.js';
 import { fmtCompact, fmtInt, DEG } from '../kernel/math.js';
 import { fmtLatLon, formatAddress, parseAddress, addressVec } from '../kernel/hexgrid.js';
 import { townPosition } from '../surface/siting.js';
-import { openSettlementForTown, townPlanFor } from './settlement-view.js';
+import { openSettlementForTown, townEntry, buildTown, inspectTownPart } from './settlement-view.js';
+import { FILLS } from '../render/town-paint.js';
 
-let map, layerSel, monthSel, monthLbl, empty, legend, tip, inspEl, hoverCell = '', pinned = null;
+let map, layerSel, monthSel, monthLbl, yearSel, yearLbl, empty, legend, tip, inspEl, hoverCell = '', pinned = null;
 let formEl;
 
 export function initWorldView() {
@@ -23,12 +24,16 @@ export function initWorldView() {
   layerSel = h('select', { onchange: () => setLayer(layerSel.value) });
   monthSel = h('input', { type: 'range', min: -1, max: 11, value: -1, oninput: () => { monthLbl.textContent = monthSel.value < 0 ? 'Annual' : MONTHS[monthSel.value]; map.setLayer(map.layerId, +monthSel.value); renderLegend(); } });
   monthLbl = h('b', 'Annual');
+  // one timeline for the whole world: towns, their sizes, their streets and the roads between them
+  yearSel = h('input', { type: 'range', min: 0, max: 1, value: 1, oninput: () => { yearLbl.textContent = yearSel.value; map.setYear(+yearSel.value); } });
+  yearLbl = h('b', '—');
   const overlayMenu = h('details', { class: 'ovmenu', style: { position: 'relative', margin: 0 } }, h('summary', 'Overlays ▾'),
     h('div', { class: 'floatpanel', style: { top: '28px', left: 0, width: '220px', zIndex: 20 } }, OVERLAYS.map(([k, n, on]) => h('label', { class: 'check', style: { margin: '0 0 4px' } }, h('input', { type: 'checkbox', checked: on, onchange: (e) => map.toggleOverlay(k, e.target.checked) }), n))));
   const projBtn = h('button', { class: 'btn sm', id: 'projBtn', onclick: toggleGlobe }, 'Globe');
   view.append(h('div', { class: 'toolbar' },
     h('span', { class: 'row tight', style: { margin: 0, flexWrap: 'nowrap' } }, h('button', { class: 'btn sm ghost', onclick: () => stepLayer(-1), title: 'Previous layer [' }, '‹'), layerSel, h('button', { class: 'btn sm ghost', onclick: () => stepLayer(1), title: 'Next layer ]' }, '›')),
     h('span', { class: 'dim small', style: { display: 'flex', alignItems: 'center', gap: '8px' } }, 'Month', monthSel, monthLbl),
+    h('span', { class: 'dim small', style: { display: 'flex', alignItems: 'center', gap: '8px' }, title: 'The world as it stood in a year of its history' }, 'Year', yearSel, yearLbl),
     h('span', { class: 'sep' }), projBtn, h('button', { class: 'btn sm', onclick: () => map.fit() }, 'Reset view'), overlayMenu, h('button', { class: 'btn sm', onclick: savePng }, 'PNG'),
     h('input', { type: 'text', class: 'hexgo', placeholder: 'Go to hex or lat, lon', title: 'A hex address such as H12-07-0345-1120, or latitude, longitude in degrees', style: { width: '190px' }, onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter') goToText(e.target.value); } })));
   const canvas = h('canvas', { class: 'grab' });
@@ -36,7 +41,9 @@ export function initWorldView() {
   legend = h('div', { class: 'legend' });
   empty = h('div', { class: 'empty' }, h('pre', ' .------------------------------.\n |  NO SURFACE DATA IN MEMORY   |\n \'------------------------------\''), h('p', { id: 'emptyWho' }, 'Pick a world in the navigator.'), h('button', { class: 'btn primary', onclick: () => simulateWorld() }, 'Simulate ', h('kbd', 'S')));
   view.append(h('div', { class: 'canvaswrap' }, canvas, tip, legend, empty));
-  map = new PlanetMap(canvas, { onHover, onClick, getTown });
+  townPanel = h('div', { class: 'floatpanel', style: { top: '10px', right: '10px', width: '220px', display: 'none' } });
+  canvas.parentElement.append(townPanel);
+  map = new PlanetMap(canvas, { onHover, onClick, getTown, onTowns: showTownPanel });
   new ResizeObserver(() => map.resize()).observe(canvas);
 
   buildRail();
@@ -56,26 +63,55 @@ export function initWorldView() {
     const W = simulated(worldId);
     if (W) map.goTo(cell, zoom ?? 40);
   });
+  // "Map" on a town's pages comes here
+  bus.on('cmd:showtown', ({ worldId, townId }) => {
+    selectWorld(worldId); setView('world');
+    const W = simulated(worldId), town = W?.cities[townId];
+    if (!W || !town) return;
+    if (map.W !== W) onSelect();
+    map.projection = 'flat'; map.resize();
+    const entry = buildTown(worldId, townId), [lat, lon] = townPosition(W, town);
+    // frame the built town: about two and a half times its radius across the view
+    const mpp = (2.6 * (entry?.plan?.R ?? 800)) / Math.max(200, map.canvas.height), R = W.grid.R * 1000;
+    map.goToPoint(lat, lon, (R * Math.cos(lat) * Math.PI * 2) / (mpp * map.canvas.width));
+    map.selection = townId;
+  });
   window.__worldMap = map;
 }
 
-/** Plans for towns being zoomed in on: built one at a time between frames and cached per simulated world. */
-const planCache = new WeakMap(), planPending = new Set();
-function getTown(id, build = true) {
+/** Towns being zoomed in on are built one at a time, between frames, as settlements of the session. */
+const planPending = new Set(), planFailed = new WeakMap();
+function getTown(id, mayBuild = true) {
   const W = map?.W;
   if (!W) return null;
-  const m = planCache.get(W) ?? planCache.set(W, new Map()).get(W);
-  if (m.has(id)) return m.get(id);
-  if (!build) return null;
+  const entry = townEntry(app.worldId, id);
+  if (entry) return entry;
   const key = `${app.worldId}#${id}`;
-  if (!planPending.has(key)) {
-    planPending.add(key);
-    setTimeout(() => {
-      try { m.set(id, townPlanFor(app.worldId, id)); } catch (e) { console.warn('town plan failed', e); m.set(id, null); }
-      planPending.delete(key); map.invalidate();
-    }, 0);
-  }
+  if (!mayBuild || planPending.has(key) || planFailed.get(W)?.has(id)) return null;
+  planPending.add(key);
+  setTimeout(() => {
+    try { buildTown(app.worldId, id); } catch (e) { console.warn('town plan failed', e); (planFailed.get(W) ?? planFailed.set(W, new Set()).get(W)).add(id); }
+    planPending.delete(key); map.invalidate();
+  }, 0);
   return null;
+}
+
+/** Controls for the town in view: how it is coloured and which year it is shown in. */
+let townPanel, panelTown = null;
+function showTownPanel(drawn) {
+  const big = drawn.filter((t) => t.placed.plan.R * t.k * 2 > map.canvas.height * 0.3).sort((a, b) => b.k * b.placed.plan.R - a.k * a.placed.plan.R)[0];
+  const placed = big?.placed ?? null;
+  if ((placed?.town.id ?? null) === panelTown) return;
+  panelTown = placed?.town.id ?? null;
+  townPanel.style.display = placed ? '' : 'none';
+  if (!placed) return;
+  const S = placed.S, style = map.townStyle;
+  const toggle = (k, name) => h('label', { class: 'check', style: { margin: '0 0 3px' } }, h('input', { type: 'checkbox', checked: style.layers.has(k), onchange: (ev) => { ev.target.checked ? style.layers.add(k) : style.layers.delete(k); map.invalidate(); } }), name);
+  clear(townPanel, h('div', { class: 'pane-title' }, h('span', S.name), h('span', { class: 'aside' }, placed.plan.cropped ? `centre ${((placed.plan.R * 2) / 1000).toFixed(1)} km` : S.class)),
+    h('label', { class: 'field' }, 'Fill', h('select', { onchange: (ev) => { style.fill = ev.target.value; map.invalidate(); } }, FILLS.map(([k, n]) => h('option', { value: k, selected: k === style.fill }, k === 'none' ? 'As built' : n)))),
+    h('div', toggle('buildings', 'Buildings'), toggle('streets', 'Streets'), toggle('lots', 'Lots'), toggle('sites', 'Ports, fields and stations'), toggle('labels', 'Names'), toggle('places', 'Places')),
+    h('div', { class: 'small dim', style: { marginTop: '6px' } }, `Founded ${S.founded}. The year above shows it as it was.`),
+    h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: () => openSettlementForTown(app.worldId, placed.town.id) }, 'Town pages'));
 }
 
 function setLayer(id) {
@@ -131,9 +167,28 @@ function renderLegend() {
 
 /* ---------- map events ---------- */
 
-function onHover(p, e) {
+/** A few words for a part of a town under the pointer. */
+function townPartText(entry, hit) {
+  const { plan, S } = entry;
+  if (hit.type === 'building') { const b = plan.buildings[hit.index]; return `${b.use} building · ${b.storeys} storey(s) · built ${b.built}`; }
+  if (hit.type === 'block') { const b = plan.blocks[hit.index]; return `${S.districts[b.district].name} · ${b.use} block`; }
+  if (hit.type === 'street') return plan.streets[hit.index].name;
+  if (hit.type === 'place') return plan.places[hit.index].name;
+  if (hit.type === 'gate') return hit.gate.name;
+  return hit.water ? 'water' : 'open ground';
+}
+
+function onHover(p, e, town) {
   const W = simulated();
   if (!W || !p) { tip.style.display = 'none'; if (!p) hoverCell = ''; return; }
+  if (town) {
+    const text = townPartText(town.placed, town.hit);
+    hoverCell = '';
+    placeTip(e);
+    tip.replaceChildren(h('div', h('b', town.placed.town.name)), h('div', text), h('div', { class: 'mono dim' }, formatAddress(p.hex)));
+    status(`${town.placed.town.name} · ${text} · ${formatAddress(p.hex)}`);
+    return;
+  }
   const hex = formatAddress(p.hex);
   if (hex === hoverCell) { placeTip(e); return; }
   hoverCell = hex;
@@ -146,8 +201,19 @@ function onHover(p, e) {
 }
 function placeTip(e) { const r = map.canvas.getBoundingClientRect(); tip.style.display = 'block'; tip.style.left = `${Math.min(r.width - 280, e.clientX - r.left + 14)}px`; tip.style.top = `${e.clientY - r.top + 14}px`; }
 
-function onClick(p, e, cityId) {
+function onClick(p, e, cityId, town) {
   const W = simulated(); if (!W) return;
+  map.townStyle.selected = null;
+  if (town) {
+    const id = town.placed.town.id, entry = townEntry(app.worldId, id);
+    if (entry) {
+      pinned = { town: id }; app.townId = id; map.selection = id; map.hex = null;
+      map.townStyle.selected = town.hit.type === 'ground' ? null : { town: id, hit: town.hit };
+      inspectTownPart(town.hit, entry, inspEl);
+      map.invalidate();
+      return;
+    }
+  }
   if (cityId !== null && cityId !== undefined) { pinned = { city: cityId }; app.townId = cityId; map.selection = cityId; showTown(W.cities[cityId]); map.invalidate(); return; }
   if (!p) return;
   pinned = { cell: p.cell }; map.selection = null; showCell(p.cell, p); map.hex = p.hex; map.focus = null; map.invalidate();
@@ -194,6 +260,8 @@ function onSelect() {
   const w = currentWorld(), W = simulated(), id = w?.id;
   if (map.worldId !== id || map.W !== W) {
     map.worldId = id; map.setWorld(W); pinned = null; map.selection = null; map.focus = null; map.route = null; hoverCell = '';
+    yearSel.disabled = !W?.founded;
+    if (W?.founded) { yearSel.min = W.founded; yearSel.max = W.endYear; yearSel.value = W.endYear; yearLbl.textContent = W.endYear; } else yearLbl.textContent = '—';
     const list = W ? availableLayers(W) : [];
     clear(layerSel, ...groupOptions(list));
     if (W) { if (!list.some((l) => l.id === map.layerId)) map.layerId = 'satellite'; layerSel.value = map.layerId; setLayer(map.layerId); }

@@ -4,7 +4,8 @@
  * Every world was settled from outside by one landing (alien worlds excepted: their civilisation rose on its own). Planetfall
  * founds a first colony; its survey opens other charter colonies over the following decades, nearer and better sites first;
  * after that daughter colonies fill the land. Each settlement grows logistically toward the carrying capacity of its catchment
- * (habitability × density for the tech level) with offworld immigration early on; cultures drift apart with distance and time,
+ * (habitability × density for the tech level) with offworld immigration early on. Roads and sea routes grow with the towns
+ * (connections.js), and a town's place in that network changes what it can hold. Cultures drift apart with distance and time,
  * polities form, secede, merge and fight, and disasters from the hazard fields, plagues and collapse leave ruins.
  */
 import { clamp, gauss, smoothstep, lerp, DEG } from '../kernel/math.js';
@@ -17,6 +18,7 @@ import { BIOME } from '../data/earth.js';
 import { POPULATION } from '../data/swn.js';
 import { populationTarget } from './params.js';
 import { siteAdvantage, effortBetween } from './advantage.js';
+import { Connections } from './connections.js';
 
 const DENSITY = [3, 14, 55, 140, 260, 420]; // people per km² at habitability 1, by tech level
 export const density = (tl) => { const i = Math.floor(clamp(tl, 0, 5)), f = tl - i; return lerp(DENSITY[i], DENSITY[Math.min(5, i + 1)], clamp(f, 0, 1)); };
@@ -235,8 +237,12 @@ export function runHistory(W, P, rng, noise) {
   const immTotal = alienWorld ? 0 : 0.6 * target;
   const innovation = P.fx?.goldRush ? 1.2 : 1;
   let lastSecession = start, popNow = 0, lastKnownK = new Map();
+  const network = new Connections(W, P);
+  const every = Math.max(1, Math.round(20 / dt)); // the network is looked at again about every twenty years
+  const works = (year) => (text, town) => say(year, 'road', text, { city: town.id });
+  let step = 0;
 
-  for (let year = start + dt; year <= end; year += dt) {
+  for (let year = start + dt; year <= end; year += dt, step++) {
     const tech = techAt(year);
     // founding from the survey queue
     while (queue.length && queue[0].t <= year) {
@@ -253,6 +259,12 @@ export function runHistory(W, P, rng, noise) {
     lastKnownK = K;
     // growth with offworld immigration early on
     const alive = cities.filter((c) => c.alive);
+    if (step % every === 0 && alive.length) {
+      network.update(year, alive, tech, works(year));
+      for (const c of alive) (c.curve ??= []).push([Math.round(year), c.total]);
+    }
+    // what a town can reach shapes what it can hold
+    for (const c of alive) K.set(c.id, (K.get(c.id) ?? 0) * network.factor(c.id));
     const immYear = immTotal / hist * Math.exp(-3 * (year - start) / hist) * (3 / (1 - Math.exp(-3)));
     let weightSum = 0;
     for (const c of alive) { c.capacity = K.get(c.id) ?? 0; weightSum += Math.max(0, c.capacity - c.total) / Math.max(1, c.capacity); }
@@ -275,13 +287,15 @@ export function runHistory(W, P, rng, noise) {
           const d = g.gc(parent.cell, q);
           if (d < 130 || d > 900 || cities.some((c) => c.alive && g.gc(c.cell, q) < 120)) continue;
           const luck = 0.7 + 0.6 * rng.next();
-          if (candScore[q] * 1.5 * luck / (1 + d / 600) <= bestV) continue; // could not win even by the easiest way
+          if (candScore[q] * 1.9 * luck / (1 + d / 600) <= bestV) continue; // could not win even by the easiest way
           const onCoast = (c) => P.hasOceans && g.neighbours(c).some((j) => W.elev[j] <= 0);
           const effort = effortBetween(W, parent.cell, q, onCoast(parent.cell) && onCoast(q));
           // what is already there: the river basin or the line between two towns carries traffic a lone site would not see
           const sameRiver = W.riverOrder?.[q] > 0 && cities.some((c) => c.alive && W.riverOrder[c.cell] > 0 && W.basin[c.cell] === W.basin[q]);
           const between = alive.some((o) => o !== parent && g.gc(parent.cell, o.cell) < 900 && d + g.gc(q, o.cell) < g.gc(parent.cell, o.cell) * 1.15);
-          const v = candScore[q] * (1 + (sameRiver ? 0.25 : 0) + (between ? 0.2 : 0)) / (1 + effort / 600) * luck;
+          // settlers follow the roads: land beside one is taken before land without
+          if (candScore[q] * 1.9 * luck / (1 + effort / 600) <= bestV) continue;
+          const v = candScore[q] * (1 + (sameRiver ? 0.25 : 0) + (between ? 0.2 : 0) + 0.4 * network.roadside(q, alive)) / (1 + effort / 600) * luck;
           if (v > bestV) { bestV = v; best = q; }
         }
         if (best < 0) continue;
@@ -447,10 +461,20 @@ export function runHistory(W, P, rng, noise) {
     say(end - 40, 'decline', P.doom ? 'The world is visibly failing; those who can leave are leaving.' : 'Falling numbers and falling hopes mark the last decades.');
   }
 
+  /* --- the network as it stands today --- */
+  {
+    const standing = survivors();
+    network.prune(standing);
+    if (standing.length) network.update(end, standing, techAt(end));
+    for (const c of standing) (c.curve ??= []).push([Math.round(end), c.total]);
+    W.links = network.links;
+    for (const c of standing) c.reach = network.access.get(c.id) ?? 0;
+  }
+
   /* --- calibrate to the target population --- */
   let total = survivors().reduce((s2, c) => s2 + c.total, 0);
   const scale = failed || P.tomb || total <= 0 ? 1 : clamp(target / total, 1e-3, 1e3);
-  for (const c of cities) { c.total *= scale; c.peak *= scale; c.capacity *= scale; }
+  for (const c of cities) { c.total *= scale; c.peak *= scale; c.capacity *= scale; for (const point of c.curve ?? []) point[1] = Math.round(point[1] * scale); }
   total = survivors().reduce((s2, c) => s2 + c.total, 0);
   W.popScale = scale;
 

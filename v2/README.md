@@ -8,7 +8,7 @@ Plain ES modules, no build step, no dependencies. **It never writes to your vaul
 python serve.py                 # then open http://localhost:8766
 python serve.py 8800            # another port
 python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
-npm test                        # 76 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
+npm test                        # 89 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
 ```
 
 ES modules need an HTTP origin, so open the app through `serve.py` rather than from `file://`. The server listens on this machine only, serves with caching off, and gives the page a read-only window onto the vault (`/api/vault/info|stamp|bundle`). Without it, **Choose folder…** (Chrome or Edge) grants the browser read access to the vault instead.
@@ -36,10 +36,13 @@ The hexes reference the ground; they do not shape it.
 - **Rivers and roads** are vector lines with true widths, subdivided by seeded midpoint displacement. River water only falls downstream, banks contain it, lakes fill to their level.
 - **Land cover** is solved hex by hex with wave function collapse: water, ice and cliffs come from the terrain; the rest must be compatible with its neighbours and leans toward its coarser parent hex. Blocks of 16 × 16 have rims fixed by position alone, so the result does not depend on where you looked first. Under 1% of neighbouring pairs break a rule (fixed rim hexes are not solved against each other).
 - **Trees, shrubs, reeds and boulders** appear at true size from about 1.3 m a pixel, placed by a spacing constraint, never in water or on a road.
+- **Towns, roads and trade grow together** (`world/connections.js`): the network is extended as the history runs, a town's place in it changes what it can hold, new towns favour land by a road, and every way is dated. The surface map's *Year* slider shows the world as it stood.
+- **A town is part of the surface** (`surface/towns.js`, `render/town-paint.js`): it is placed with exact conversion between plan metres and points of the planet, its earthworks change what the surface reports, nothing wild grows on what it has built, and the surface map draws it at every zoom. A town's *Map* page is the surface map. The direction is set out in `docs/one-world.md`.
 - **Towns** take a real spot: dry, gentle ground, on the shore if coastal, beside the river if their hex has one. The town plan samples the same surface, so its coast, river and relief are the planet's, metre for metre.
 - **One river and road network** (`src/network/`) is stored with the world and read by the maps, the surface and the town planner. A river is a hex among the 7% of land hexes carrying the most water (scaled by the river density setting). Roads are routed on hexes four levels finer than the simulation, and on about 200 m hexes near towns, with bridges, fords and ferries recorded. The planet's road is the town's main street.
 - **Which roads get built** is a matter of cost against use: first the links that join every town the land allows, then an extra link only where traffic is heavy and the way round costs at least 1.6 times a direct road. Class follows the traffic each link carries, steep ground costs more (more still for railways), later roads follow earlier ones, and no road is built that would need a sea crossing over 60 km.
-- **The planet's older past** (`world/landforms.js`): worn mountain belts inside continents, flood-basalt plateaus, rifts within plates, table mountains, spires and collapse pits, each recorded and named. Rock hardness shapes how water cuts them.
+- **Mountain belts** (`world/belts.js`) are recorded, then raised: today's along plate boundaries, old ones along the seams where pieces of a continent were welded. Each has a kind, an age, a width and a height; the older, the lower and wider. The inspector names the belt under the cursor, and the *Mountain belts by age* layer shows them.
+- **The planet's older past** (`world/landforms.js`): flood-basalt plateaus, rifts within plates, table mountains, spires and collapse pits, each recorded and named. Rock hardness shapes how water cuts them.
 - **Climate** is computed on level 6 at most and carried to the terrain, with the lapse rate applied from the true heights.
 - **Where towns stand** is scored on what the land gives (`world/advantage.js`): sheltered coasts, river mouths and meetings, navigable water, farmland, ore and fuel within reach, against slope and height. Better sites are settled first and grow larger; daughter towns favour places that are easy to reach, on the same river or between two older towns.
 - **Ports** are sized by the cargo their people move. A river carries one only if it is wide enough for the age's vessels (15 m at TL0, 25 m at TL1, 60 m at TL2, 90 m from TL3).
@@ -121,7 +124,7 @@ Design rules the code follows:
 
 ## Credits
 
-*Stars Without Number*, *Worlds Without Number*, *Cities Without Number*, *Distant Lights* and *Suns of Gold* are © Kevin Crawford / Sine Nomine Publishing. *The Perilous Void* is © Jason Lutes / Lampblack & Brimstone. Gleba and Orogen inspired the simulation approach and Oleg Dolya's Medieval Fantasy City Generator inspired the town plan; this tool contains no code from any of them. Descriptions, tables and numeric effects are original except where a name follows a book.
+*Stars Without Number*, *Worlds Without Number*, *Cities Without Number*, *Distant Lights* and *Suns of Gold* are © Kevin Crawford / Sine Nomine Publishing. *The Perilous Void* is © Jason Lutes / Lampblack & Brimstone. Gleba inspired the simulation approach and Oleg Dolya's Medieval Fantasy City Generator inspired the town plan; no code from either is included. The shapes of the mountain belts are adapted from [World Orogen](https://github.com/raguilar011095/planet_heightmap_generation), copyright (C) 2026 Robert Aguilar, GPL-3.0. Descriptions, tables and numeric effects are original except where a name follows a book.
 
 ## Licence
 

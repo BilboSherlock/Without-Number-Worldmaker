@@ -8,6 +8,8 @@ import { addressOf, neighboursOf, latticeVec, cornersOf, formatAddress, levelFor
 import { clamp, smoothstep, TAU } from '../kernel/math.js';
 import { surfaceOf } from '../surface/field.js';
 import { coverOf, COVER } from '../surface/cover.js';
+import { townAt } from '../surface/towns.js';
+import { townGround } from './town-paint.js';
 import { oceanColor, layerById, layerColors, rgb, ramp } from './layers.js';
 
 const COVER_RGB = COVER.map(([, c]) => rgb(c));
@@ -36,14 +38,16 @@ export class GroundRenderer {
   cancel() { clearTimeout(this.timer); this.key = null; this.done = null; this.partial = null; }
 
   /** Ask for the view identified by `key`; does nothing if it is already drawn or being drawn. */
-  request(key, W, proj, layerId, month) {
+  request(key, W, proj, layerId, month, year = Infinity) {
+    // a town placed or changed since is drawn again
+    key = `${key}|${surfaceOf(W).townVersion}|${year}`;
     if (this.key === key) return;
     clearTimeout(this.timer);
     this.key = key;
     const tag = { W, layerId, month, flat: !!proj.kx };
     if (!same(this.done?.tag, tag)) this.done = null;
     if (!same(this.partial?.tag, tag)) this.partial = null;
-    const job = this.#job(W, proj, layerId, month, tag);
+    const job = this.#job(W, proj, layerId, month, tag, year);
     const run = () => {
       const until = performance.now() + 24;
       let step;
@@ -55,7 +59,7 @@ export class GroundRenderer {
   }
 
   /** Yields false between rows and true each time a whole pass has been put on the canvas. */
-  *#job(W, proj, layerId, month, tag) {
+  *#job(W, proj, layerId, month, tag, year) {
     const surface = surfaceOf(W), cover = coverOf(W), noise = surface.noise;
     const base = layerColors(W, layerById('satellite'), month), tmp = {};
     // a margin round the view, so that a short pan stays covered
@@ -95,6 +99,15 @@ export class GroundRenderer {
               col = [col[0] * (1 - mix) + cc[0] * mix, col[1] * (1 - mix) + cc[1] * mix, col[2] * (1 - mix) + cc[2] * mix];
               const grain = 1 + noise.noise((p[0] * surface.Rm) / (res * 2.5), (p[1] * surface.Rm) / (res * 2.5), (p[2] * surface.Rm) / (res * 2.5)) * 0.07;
               col[0] *= grain; col[1] *= grain; col[2] *= grain;
+            }
+          }
+          // what towns have built is part of the ground: streets, roofs, yards, quays and fields, at every zoom
+          if (surface.towns.size && s.water !== 1 && layerId === 'satellite') {
+            const built = townAt(surface, p, year);
+            if (built && (!s.water || built.kind !== 7)) {
+              const f = surface.Rm / Math.max(12, res * 1.5);
+              col = townGround(built, noise.noise(p[0] * f, p[1] * f, p[2] * f) * 1.6);
+              kind[i] = 0; z[i] = s.z;
             }
           }
           px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 255;
@@ -150,13 +163,14 @@ function viewCos(proj, W, margin = 0) {
 }
 
 /** Rivers or roads as true-width lines, refined to the pixel. */
-export function drawLines(ctx, W, proj, kind, dpr) {
+export function drawLines(ctx, W, proj, kind, dpr, year = Infinity) {
   const surface = surfaceOf(W), list = kind === 'river' ? surface.rivers : surface.roads;
   const cut = viewCos(proj, W, W.grid.step * 2), c = proj.centre, res = proj.mpp * 3;
   const metreScale = 1 / proj.mpp, overview = clamp((W.grid.spacing * 1000) / proj.mpp / 14, 0.18, 4);
   const groups = new Map();
   for (const seg of list) {
     if (seg.a[0] * c[0] + seg.a[1] * c[1] + seg.a[2] * c[2] < cut) continue;
+    if (seg.edge && seg.edge.built > year) continue; // not built yet in the year shown
     // far out, width shows rank; close in, it is the true width
     const trueW = ((seg.wa + seg.wb) / 2) * metreScale;
     const nominal = kind === 'river' ? dpr * overview * (seg.order <= 2 ? 0.8 : seg.order <= 4 ? 1.6 : 2.8) : dpr * overview * [0, 0.9, 1.5, 1.7, 2][seg.cls];

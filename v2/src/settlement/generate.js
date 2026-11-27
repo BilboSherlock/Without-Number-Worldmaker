@@ -222,8 +222,10 @@ export function generateSettlement(input) {
   if (sealed && !S.imports.includes('Survival')) S.imports.push('Survival');
   if (!S.imports.includes('Agricultural') && industries.every((i) => i.theme !== 'farming') && !sealed) S.imports.push('Agricultural');
   S.src.exports = S.src.imports = 'derived';
-  S.wealth = clamp(0.35 + 0.1 * tl + 0.08 * (industries.some((i) => i.theme === 'trade') ? 1 : 0) + (re.next() - 0.5) * 0.3, 0.05, 0.95);
-  S.src.wealth = 'generated';
+  // the vault's living standard for the world sets what its towns can afford; without one, technology does
+  const living = { Slum: 0.18, Poor: 0.34, Common: 0.55, Good: 0.76 }[world.record?.living];
+  S.wealth = clamp((living ?? 0.35 + 0.1 * tl) + 0.08 * (industries.some((i) => i.theme === 'trade') ? 1 : 0) + (re.next() - 0.5) * (living === undefined ? 0.3 : 0.14), 0.05, 0.95);
+  S.src.wealth = living === undefined ? 'generated' : 'inherited';
   S.dependence = clamp((profKey === 'Distant Lights' ? 0.55 : 0.15) + (sealed ? 0.2 : 0) + (re.next() - 0.5) * 0.2, 0, 1);
 
   /* ----- facilities ----- */
@@ -234,6 +236,9 @@ export function generateSettlement(input) {
   if (S.tier >= 1) ['admin', 'clinic', 'comms', 'sanitation', 'market'].forEach((f) => facKeys.add(f));
   if (S.tier >= 2) ['temple', 'school', 'watch', 'depot'].forEach((f) => facKeys.add(f));
   if (S.tier >= 3) ['hospital', 'barracks', 'court', 'emergency', 'inn', 'warehouse'].forEach((f) => facKeys.add(f));
+  // a world the vault calls militaristic or dangerous keeps soldiers and watch in its towns
+  const armed = /^(Militaristic|Dangerous)$/i.test(world.record?.posture ?? '');
+  if (armed && S.tier >= 1) ['watch', 'barracks'].forEach((f) => facKeys.add(f));
   if (sealed) facKeys.add('lifesupport');
   if (site === 'Coastal' || site === 'Island') facKeys.add('docks');
   if (tags.some((t) => D.WORLD_TAG_FX[t]?.fac)) tags.forEach((t) => { const f = D.WORLD_TAG_FX[t]?.fac; if (f) facKeys.add(f); });
@@ -391,7 +396,7 @@ function history(S, input, r, ctx) {
   const age = S.age;
   const state = { pop: Math.max(20, S.pop * (age > 80 ? 0.06 : 0.25)), prosperity: 0.5, stability: 0.65, infra: 0.4, security: 0.4, connectivity: 0.4, dependence: S.dependence, growth: 0.012 };
   const planetEvents = town && W ? (W.history ?? []).filter((e) => e.city === town.id && e.type !== 'founding') : [];
-  const kindOf = { disaster: 'disaster', plague: 'disaster', war: 'conflict', secession: 'political', merger: 'political', independence: 'political', conquest: 'conflict', culture: 'social', doom: 'disaster' };
+  const kindOf = { road: 'economic', disaster: 'disaster', plague: 'disaster', war: 'conflict', secession: 'political', merger: 'political', independence: 'political', conquest: 'conflict', culture: 'social', doom: 'disaster' };
   for (const e of planetEvents) events.push({ year: e.year, name: e.text, cat: kindOf[e.type] ?? 'social', source: 'planet', cause: e.hazard ?? '' });
   if (mode === 'None' || age < 3) { S.events = events; S.popCurve = [[S.founded, Math.round(state.pop)], [year, S.pop]]; S.trend = 'Stable'; S.src.events = 'generated'; return; }
   const ev = D.EVENTS.filter((e) => !(e.need === 'extraction' && !S.industries.some((i) => /ex|mine|ore/i.test(i))) && !(e.need === 'corporate' && !themes.has('corporate')) && !(e.need === 'seismic' && !themes.has('environment')));
@@ -416,6 +421,11 @@ function history(S, input, r, ctx) {
   // scale the curve so it ends at the settlement's population, and keep it monotone enough to read
   const last = curve.at(-1)?.[1] || 1, k = S.pop / last;
   S.popCurve = [[S.founded, Math.max(5, Math.round(curve[0]?.[1] * k * 0.4 || 10))], ...curve.map(([y, v]) => [y, Math.max(5, Math.round(v * k))])];
+  // a town of a simulated planet grew as the planet's history says it did
+  if (town?.curve?.length > 1) {
+    const now = town.curve.at(-1)[1] || 1, share = S.pop / now;
+    S.popCurve = [[S.founded, Math.max(5, Math.round(town.curve[0][1] * share * 0.4))], ...town.curve.filter(([y]) => y > S.founded).map(([y, v]) => [y, Math.max(5, Math.round(v * share))])];
+  }
   const prior = S.popCurve.at(-3)?.[1] ?? S.pop;
   S.trend = S.pop > prior * 1.04 ? 'Growing' : S.pop < prior * 0.96 ? 'Declining' : 'Stable';
   S.events = events.sort((a, b) => a.year - b.year);

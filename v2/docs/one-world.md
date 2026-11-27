@@ -1,0 +1,102 @@
+# One world: a single generator at 1:1
+
+Status: the direction, agreed 2026-11-27. The first step (towns as part of the surface) is built.
+
+## What we are making
+
+One generator that produces a planet at true scale, in which everything follows from what came before it, everything that is near affects everything else, and things change over time. Matching earlier seeds or earlier output does not matter.
+
+## Rules
+
+1. **One source of truth.** A thing exists once. The map, the globe, a town page and a report read the same thing.
+2. **1:1.** Positions and sizes are true. Nothing is a symbol laid over the map once it is large enough to see.
+3. **Every thing has a cause** that can be named when it is clicked.
+4. **The vault constrains.** Each field the vault records changes the world in a stated way, or is listed here as not yet doing so.
+5. **Our own code.** We use published methods, including those seen in World Orogen, written by us. The one adapted file (`world/belt-profiles.js`) stays credited until our own terrain synthesis replaces it.
+
+## Layers
+
+```
+vault record ──> physical settings
+history of the planet (records: plates, belts, basins) ──> terrain ──> climate, water, rock, life
+        ──> land features ──> people: towns, roads, ports, trade ──> their effect back on the land
+```
+
+Each layer reads the ones before it. The last arrow is what makes the world dynamic: what people build becomes part of the ground that everything else reads.
+
+## Step 1, built: towns are part of the surface
+
+| Before | Now |
+|---|---|
+| The surface map pasted a drawing of the plan over its ground, positioned approximately | A town is placed on the surface with exact conversion between plan metres and points of the planet (`surface/towns.js`) |
+| The surface knew nothing of what a town had done | Land reclaimed and berths dredged change what the surface reports; nothing wild grows on streets, roofs, yards or fields |
+| Two painters with different colours | One (`render/town-paint.js`) for the surface map, the globe and the town page |
+| Zoomed out, a town was a dot; zoomed in, an overlay appeared | Built ground is painted into the terrain at every zoom; streets and buildings are drawn over it as they become visible |
+| A town had its own map page | "Map" opens the town on the surface map, with its fills, layers and timeline there |
+| A great city was only its central 3 km | The rest of its true extent is shown as built ground |
+
+Settlements with no planet (stations, an unsimulated world) keep their own map.
+
+## Step 2, built: towns, roads and trade grow together
+
+The road and sea network now grows during the history (`world/connections.js`), about every twenty years: a new town is joined to its neighbour, separate networks on a landmass reach each other, a direct road is built where demand is heavy and the way round long, and ports trade with the nearest and the greatest port in reach.
+
+It acts back on the people:
+
+- A town's reach of other people changes how many it can hold (from 0.65 to 1.6 times).
+- Daughter towns prefer land beside a road.
+- Every way carries the year it was built. The surface map has one timeline showing towns, their sizes, roads and sea routes as they stood.
+- A town's own population curve is the planet's.
+- The inspector says how a town is connected and since when.
+
+Today's roads are those the history built, traced over the terrain oldest first, so later ones follow earlier ones.
+
+Limits:
+
+- A road shown in an early year has today's class: a railway is not first a track.
+- Disasters and wars do not damage roads, and borders have no timeline.
+- The network is worked out between simulation cells; the exact line is traced afterwards.
+- Ports, industries and town plans do not yet respond to how much trade passes.
+
+## Not yet one
+
+- **The outer city** beyond the central quarter is ground colour only: no streets or buildings. It needs the planner to work in tiles over the whole extent.
+- **Street plans are built when first seen.** The history knows a town's size and connections, not its streets.
+- **Planet roads and rivers are drawn by the surface, streets by the town.** The geometry is shared; the drawing is not.
+- **Time.** Towns, roads and sea routes have dates. Borders, ruins and the land do not.
+- **The ground painter works per pixel in the page.** It should move to a worker with a tile cache, which is also what full smoothness needs.
+
+## What the vault constrains
+
+Checked against the 23 worlds in the linked vault and the code that reads them.
+
+| Vault field | Effect | State |
+|---|---|---|
+| `worldPop` | Population of the world and its towns | Applied |
+| `worldWater`, `worldWater%` | Share of land and sea | Applied |
+| `worldDiameter`, `worldSize` | Radius | Applied |
+| `worldGravity` | How high mountains stand | Applied (new) |
+| `worldAtmo`, `worldAtmoDens`, toxic and corrosive flags | Pressure, breathability, domes | Applied |
+| `worldClimate` | Temperature | Applied |
+| `worldBio` | Biosphere | Applied |
+| `worldType` | Volcanic, arid, frozen, oceanic, metallic, arboreal, barren | Applied |
+| `worldResources` | Richness of deposits | Applied |
+| `worldLivingStandards` | Economy; the wealth of towns | Applied (towns new) |
+| `worldPosture` | Economy; barracks and watch in towns | Partly (towns new; no fortification of the world) |
+| `sociPolSystem` | Government | Applied |
+| `TL`, `worldPlanetfall` | Technology, length of history | Applied (no note sets planetfall) |
+| `isMoon` | Length of day | Applied |
+| `worldRegionCount` | At least that many towns, the largest called regional centres | Partly: no regions exist as areas |
+| `tradeClass`, `tradeTags` | Sector economy | Partly: towns' industries ignore them |
+| `worldTags` | About 20 of the tags in use change something physical or social in the tag table | Partly: 30 do not (a few of those are read by name elsewhere) |
+| `Seagoing Cities`, `Flying Cities` tags | Towns on the water or in the air | Not applied |
+| `worldMoonCount` | Tides | Not applied |
+
+## Next steps, in order
+
+1. **Finish the loop.** Trade shaping industries, ports and town plans; disasters and wars cutting roads; borders on the timeline.
+2. **Whole cities.** Plan the full extent in tiles, built as they come into view, with the same results in any order.
+3. **Rivers carve the land** on the fine mesh, so towns, roads and coasts follow valleys that water made.
+4. **Regions** as areas, from the vault's count, each with its capital, land and economy.
+5. **Tiles in a worker** for all ground drawing.
+6. **The rest of the vault**: trade classes into town industry, the tags that do nothing, seagoing and flying cities.

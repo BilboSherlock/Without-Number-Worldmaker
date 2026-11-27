@@ -3,12 +3,15 @@
  *
  * Plates grow from seeds over a warped distance field, so their edges are irregular, and each rotates about its own Euler
  * pole. Boundaries are classified from relative motion (collision orogens, continental and island arcs, trenches, ridges,
- * rifts, transform faults) and each kind lays down its own elevation profile. Ocean depth follows a spreading-age model
+ * rifts, transform faults). Mountains on the continents are recorded as belts, today's and the past's, and raised from
+ * those records (belts.js); the sea floor's features follow the boundaries directly. Ocean depth follows a spreading-age model
  * (depth grows with the square root of age). Hotspots leave island chains along a plate's motion, and old cratons keep
  * worn interiors. Sea level is then chosen so the land fraction matches the world.
  */
 import { clamp, gauss, smoothstep, lerp } from '../kernel/math.js';
-import { ancientBelts, scatteredLandforms, rockHardness } from './landforms.js';
+import { crustAges, scatteredLandforms, rockHardness } from './landforms.js';
+import { recordBelts, raiseBelts } from './belts.js';
+import { BELT } from './belt-profiles.js';
 
 export const BOUNDARY = { NONE: 0, COLLISION: 1, ARC: 2, ISLAND_ARC: 3, TRENCH: 4, RIDGE: 5, RIFT: 6, TRANSFORM: 7 };
 export const BOUNDARY_NAMES = ['none', 'collision orogen', 'continental arc', 'island arc', 'trench', 'mid-ocean ridge', 'rift', 'transform fault'];
@@ -154,14 +157,6 @@ export function runTectonics(W, P, rng, noise) {
     if (k && d < 1800) {
       const rough = 0.65 + 0.7 * noise.ridged(x * 6 + 3, y * 6, z * 6, 4);
       switch (k) {
-        case BOUNDARY.COLLISION:
-          h += s * 5600 * gauss(d, 430) * rough + s * 1700 * gauss(d, 950);
-          volc[c] = Math.max(volc[c], 0.05 * s * gauss(d, 400));
-          break;
-        case BOUNDARY.ARC:
-          h += s * 3300 * gauss(d - 190, 210) * rough + s * 700 * gauss(d, 700);
-          volc[c] = Math.max(volc[c], s * gauss(d - 170, 160));
-          break;
         case BOUNDARY.ISLAND_ARC:
           h += s * 3800 * gauss(d - 140, 110) * (0.7 + 0.6 * rough);
           volc[c] = Math.max(volc[c], s * gauss(d - 130, 120));
@@ -169,12 +164,7 @@ export function runTectonics(W, P, rng, noise) {
         case BOUNDARY.TRENCH:
           h -= s * 5000 * gauss(d, 110) + s * 600 * gauss(d - 220, 160);
           break;
-        case BOUNDARY.RIFT:
-          h -= s * 1300 * gauss(d, 140); h += s * 650 * gauss(d - 260, 120);
-          volc[c] = Math.max(volc[c], 0.45 * s * gauss(d, 160));
-          break;
         case BOUNDARY.RIDGE: h += 450 * gauss(d, 250); volc[c] = Math.max(volc[c], 0.3 * gauss(d, 90)); break;
-        case BOUNDARY.TRANSFORM: h += 160 * noise.fbm(x * 9, y * 9, z * 9, 2); break;
         default: break;
       }
     }
@@ -204,23 +194,38 @@ export function runTectonics(W, P, rng, noise) {
     }
   }
 
+  // the mountains: recorded, then raised
+  const belts = recordBelts(g, rng.fork('belts'), noise, { plate, plates, crust, bKind, bStrength, dOcean, BOUNDARY, radius: P.radius });
+  const shaped = raiseBelts(g, noise, belts, elev, volc, P.gravity);
+  W.belts = belts.records; W.beltOf = shaped.of; W.beltDist = shaped.dist;
+
   roughen(g, noise, elev, crust, dCont, bd.dist);
 
-  // the older past: worn belts, flood basalts, rifts within plates, table mountains, spires and pits
-  const crustAge = ancientBelts(g, noise, P, elev, crust, dOcean);
+  // the rest of the past: flood basalts, rifts within plates, table mountains, spires and pits
+  const crustAge = crustAges(g, noise, crust);
   W.landforms = scatteredLandforms(g, P, rng.fork('landforms'), noise, elev, crust, volc);
   W.crustAge = crustAge;
   W.hard = rockHardness(g, noise, crustAge, volc);
 
   // sea level: chosen so the land fraction matches
   const landFrac = P.hasOceans ? (P.landFracTag ?? P.landFrac) : 0.62;
-  const level = g.quantile(elev, 1 - landFrac);
+  let level = g.quantile(elev, 1 - landFrac);
+  // enclosed hollows below that level will count as land, so the sea is set a little higher to make up for them
+  if (P.hasOceans) {
+    // (twice: raising the sea joins some hollows to it and cuts off others)
+    for (let pass = 0; pass < 2; pass++) {
+      const hollow = smallWaters(g, elev, level).reduce((sum, r) => sum + r.area, 0) / g.totalArea;
+      if (hollow <= 0.002) break;
+      level = g.quantile(elev, 1 - Math.max(landFrac * 0.5, landFrac - hollow));
+    }
+  }
   for (let c = 0; c < N; c++) elev[c] -= level;
 
   W.plates = plates; W.plate = plate; W.crust = crust; W.elev = elev; W.volc = volc;
   W.boundary = { kind: nearestKind, strength: nearestStrength, dist: bd.dist, cells: boundaryCells, edgeKind: bKind };
   W.hotspots = hotspots.map((ch) => ch[0].pos);
   W.seaLevelShift = level;
+  if (P.hasOceans) closeBasins(g, elev);
   classifySettings(W, P);
   if (P.craters) addCraters(W, P, rng, 260);
   if (P.fx?.craters) addCraters(W, P, rng, P.fx.craters);
@@ -248,6 +253,22 @@ function roughen(g, noise, elev, crust, dCont, dBoundary) {
   }
 }
 
+/** The bodies of water too small to be a sea, with the sea at `level`. */
+const smallWaters = (g, elev, level) => g.components((c) => elev[c] <= level).regions.filter((r) => r.area <= 0.004 * g.totalArea);
+
+/**
+ * Ground below sea level that no water joins to the ocean is not sea: it is a basin, where rivers may or may not make a
+ * lake. Each small enclosed hollow is lifted to just above sea level keeping its shape, so the water balance decides.
+ * Large enclosed waters (a Caspian) stay as they are.
+ */
+function closeBasins(g, elev) {
+  for (const r of smallWaters(g, elev, 0)) {
+    let floor = 0;
+    for (const c of r.cells) floor = Math.min(floor, elev[c]);
+    for (const c of r.cells) elev[c] = 1 + (elev[c] - floor) * 0.05;
+  }
+}
+
 /** Tectonic setting of every cell, used by geology to choose rocks and ores. */
 function classifySettings(W, P) {
   const g = W.grid, N = g.N, setting = new Uint8Array(N);
@@ -263,6 +284,7 @@ function classifySettings(W, P) {
     else if ((k === BOUNDARY.ARC || k === BOUNDARY.ISLAND_ARC) && d < 380) st = SETTING.ARC;
     else if (k === BOUNDARY.RIFT && d < 280) st = SETTING.RIFT;
     else if (W.volc[c] > 0.35 && !(k === BOUNDARY.ARC)) st = SETTING.HOTSPOT;
+    else if (W.beltOf[c] >= 0 && W.belts[W.beltOf[c]].type !== BELT.RIFT && W.beltDist[c] < 0.4 * W.belts[W.beltOf[c]].reach) st = SETTING.OROGEN;
     else if (e > 2400) st = SETTING.OROGEN;
     else if (d > 1900) st = SETTING.CRATON;
     else st = SETTING.PLATFORM;

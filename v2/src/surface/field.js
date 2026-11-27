@@ -64,6 +64,9 @@ export class Surface {
     this.st = { c: [0, 0, 0], w: [0, 0, 0] };
     this.riverIndex = null; this.roadIndex = null;
     this.hit = { t: 0 };
+    // the towns placed on this ground (surface/towns.js): they change what the surface says is there
+    this.towns = new Map();
+    this.townVersion = 0;
   }
 
   /* ---------- interpolation ---------- */
@@ -256,12 +259,29 @@ export class Surface {
   /* ---------- the answer ---------- */
 
   /**
-   * What is at a point.
+   * What is at a point, with the earthworks of any town placed there.
+   * @param {number[]} p unit vector
+   * @param {number} res smallest feature wanted, metres
+   */
+  sample(p, res = 10, out = {}) {
+    this.natural(p, res, out);
+    for (const placed of this.towns.values()) {
+      const q = placed.toPlan(p), work = q && placed.earthwork(q[0], q[1]);
+      if (!work) continue;
+      out.z = work.z;
+      if (work.wet) { out.water = work.wet === 2 ? WATER.RIVER : WATER.SEA; out.level = placed.plan.datum; out.depth = Math.max(0, out.level - work.z); } else { out.water = WATER.NONE; out.level = 0; out.depth = 0; }
+      break;
+    }
+    return out;
+  }
+
+  /**
+   * What nature put at a point, before anything was built: what a town is planned on.
    * @param {number[]} p unit vector
    * @param {number} res smallest feature wanted, metres
    * @returns {{z:number, water:number, depth:number, level:number, riverDist:number, riverWidth:number}}
    */
-  sample(p, res = 10, out = {}) {
+  natural(p, res = 10, out = {}) {
     const W = this.W;
     let z = this.ground(p, res);
     let water = WATER.NONE, level = 0;
