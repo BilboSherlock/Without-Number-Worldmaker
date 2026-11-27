@@ -4,7 +4,7 @@
  * biosphere then modifies the result: no life leaves regolith, microbial worlds get mats, remnant worlds are degraded,
  * immiscible and hybrid worlds carry alien flora (recorded as a mask for the satellite palette) and engineered ones thrive.
  */
-import { clamp, smoothstep } from '../kernel/math.js';
+import { clamp } from '../kernel/math.js';
 import { koppenIndex, BIOME } from '../data/earth.js';
 import { LAKE } from './hydrology.js';
 import { SETTING } from './tectonics.js';

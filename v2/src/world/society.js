@@ -2,11 +2,10 @@
  * Society and economy of a simulated world: land use fed by the people on it, output and demand by Suns of Gold cargo type,
  * GDP, polity strength and diplomacy, religions, and the SWN factions the world's powers amount to.
  */
-import { clamp, smoothstep } from '../kernel/math.js';
+import { clamp } from '../kernel/math.js';
 import { TRADE_TYPES } from '../data/trade.js';
 import { BIOME } from '../data/earth.js';
 import { genFaction } from '../data/swn.js';
-import { density } from './history.js';
 
 export const LAND_USE = ['Wild', 'Urban', 'Cropland', 'Pasture', 'Forest', 'Barren', 'Water', 'Ice'];
 const FARM_YIELD = [30, 70, 200, 450, 750, 1000]; // people fed per km² of full cropland at fertility 1, by tech level
@@ -151,5 +150,3 @@ function deriveFactions(W, P, rng) {
   }
   return out;
 }
-
-export { density, smoothstep };

@@ -11,6 +11,7 @@ import { BIOMES, KOPPEN, SOILS, ROCKS, DEPOSIT } from '../data/earth.js';
 import { HAZARDS } from '../world/hazards.js';
 import { SETTING_NAMES } from '../world/tectonics.js';
 import { wwnByName } from '../world/wwn.js';
+import { surfaceOf } from '../surface/field.js';
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 const km2 = (v) => `${fmtCompact(v)} km²`;
@@ -50,7 +51,7 @@ export function buildDossier(W, world, sector) {
   sec('geology', 'Geology and resources',
     p(`Tectonic settings across the land: ${[...new Set(Array.from(W.setting).filter((_, i) => i % 7 === 0 && W.elev[i] > 0))].slice(0, 6).map((s) => SETTING_NAMES[s]).join(', ')}.`),
     h3('Deposits'),
-    table(['Deposit', 'Where', 'Richness'], (W.deposits ?? []).sort((a, b) => b.richness - a.richness).slice(0, 18).map((d) => [DEPOSIT[d.type]?.name ?? d.name, fmtLatLon(g.lat[d.cell], g.lon[d.cell]), pct(Math.min(1, d.richness))])),
+    table(['Deposit', 'Where', 'Richness'], (W.deposits ?? []).sort((a, b) => b.richness - a.richness).slice(0, 18).map((d) => [DEPOSIT[d.type]?.name ?? d.name, fmtLatLon(...surfaceOf(W).cellLatLon(d.cell)), pct(Math.min(1, d.richness))])),
     h3('Soils'), p(`Dominant soil orders: ${topList(W.soil, SOILS, W, P).join(', ')}.`),
     h3('Bedrock'), p(`Dominant rocks: ${topList(W.rock, ROCKS, W, P).join(', ')}.`));
 
@@ -60,7 +61,7 @@ export function buildDossier(W, world, sector) {
       ['Climate zones', `ITCZ migrates between ${Math.min(...W.itcz).toFixed(0)}° and ${Math.max(...W.itcz).toFixed(0)}° latitude`], ['Circulation cell width', `${W.hadleyDeg.toFixed(0)}°`]]));
 
   sec('hazards', 'Natural hazards',
-    table(['Hazard', 'Mean land exposure', 'Worst place'], HAZARDS.map((hz) => { let sum = 0, a = 0, worst = 0; for (let c = 0; c < g.N; c++) { if (!P.hasOceans || W.elev[c] > 0) { sum += W.hazard[hz.key][c] * g.area[c]; a += g.area[c]; if (W.hazard[hz.key][c] > W.hazard[hz.key][worst]) worst = c; } } return [hz.name, (sum / a).toFixed(2), fmtLatLon(g.lat[worst], g.lon[worst])]; })));
+    table(['Hazard', 'Mean land exposure', 'Worst place'], HAZARDS.map((hz) => { let sum = 0, a = 0, worst = 0; for (let c = 0; c < g.N; c++) { if (!P.hasOceans || W.elev[c] > 0) { sum += W.hazard[hz.key][c] * g.area[c]; a += g.area[c]; if (W.hazard[hz.key][c] > W.hazard[hz.key][worst]) worst = c; } } return [hz.name, (sum / a).toFixed(2), fmtLatLon(...surfaceOf(W).cellLatLon(worst))]; })));
 
   sec('history', 'History',
     W.alienWorld ? p(`A civilisation of the ${W.cultures[0]?.name ?? 'native'} peoples has risen here over ${fmtInt(W.historyYears)} years.`) : p(`${W.patronName ? `The ${W.patronName} made planetfall in ${W.founded} as ${W.patron?.purpose}.` : ''} The survey opened ${W.survey?.sites ?? 0} charter sites; the last was founded in ${W.survey?.lastFounded ?? '—'}.`),

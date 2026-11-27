@@ -5,10 +5,11 @@
 import { h, bus, clear, status } from '../app/core.js';
 import { fmtInt, clamp } from '../kernel/math.js';
 import { tangentFrame, addressOf, formatAddress, levelForKm, spacingKm, vecToLl, fmtLatLon } from '../kernel/hexgrid.js';
+import { unprojector } from '../kernel/projection.js';
 import { surfaceOf } from '../surface/field.js';
 import { coverOf, COVER } from '../surface/cover.js';
 import { townVector } from '../surface/siting.js';
-import { GroundRenderer, drawLines, drawObjects, drawHexGrid, drawScaleBar, hexLevelFor } from '../render/surface-render.js';
+import { GroundRenderer, drawLines, ObjectLayer, drawHexGrid, drawScaleBar, hexLevelFor } from '../render/surface-render.js';
 
 const RANGE = 350; // km
 
@@ -17,7 +18,7 @@ export function regionPage(content, inspEl, e, S) {
   const surface = surfaceOf(W), g = W.grid, home = townVector(W, town);
   const km = (v) => g.R * Math.acos(clamp(v[0] * home[0] + v[1] * home[1] + v[2] * home[2], -1, 1));
   const near = W.aliveCities.filter((c) => c.id !== town.id).map((c) => ({ c, v: townVector(W, c) })).map((o) => ({ ...o, km: km(o.v) })).filter((o) => o.km < RANGE * 1.3).sort((a, b) => a.km - b.km);
-  const ruins = (W.ruins ?? []).map((r) => ({ r, v: [g.x[r.cell], g.y[r.cell], g.z[r.cell]] })).filter((o) => km(o.v) < RANGE);
+  const ruins = (W.ruins ?? []).map((r) => ({ r, v: surface.cellPoint(r.cell) })).filter((o) => km(o.v) < RANGE);
   const frame0 = tangentFrame(home);
   const bearing = (v) => {
     const d = [v[0] - home[0], v[1] - home[1], v[2] - home[2]];
@@ -27,15 +28,15 @@ export function regionPage(content, inspEl, e, S) {
 
   const canvas = h('canvas', { class: 'grab', style: { position: 'absolute', inset: 0, width: '100%', height: '100%' } });
   let centre = home, mpp = 0, moving = false, idle = 0, pending = false, grid = true;
-  const objects = {};
+  const objects = new ObjectLayer(() => invalidate());
   const ground = new GroundRenderer(() => invalidate());
   const dpr = Math.min(2, window.devicePixelRatio || 1);
 
   const proj = () => {
     const frame = tangentFrame(centre), width = canvas.width, height = canvas.height, Rm = surface.Rm, c = centre;
+    const view = { kind: 'local', width, height, centre: c, mpp, Rm };
     return {
-      width, height, mpp, centre: c,
-      unproject: (x, y) => surface.offset(c, (x - width / 2) * mpp, -(y - height / 2) * mpp, frame),
+      view, width, height, mpp, centre: c,
       project: (v) => {
         const d = v[0] * c[0] + v[1] * c[1] + v[2] * c[2];
         if (d < 0.5) return [0, 0, false];
@@ -52,7 +53,7 @@ export function regionPage(content, inspEl, e, S) {
     if (!moving) ground.request([canvas.width, canvas.height, ...centre, mpp].join(), W, P, 'satellite', -1);
     ground.draw(ctx, P, 'satellite', -1); // while moving, the last picture stands in
     drawLines(ctx, W, P, 'river', dpr);
-    drawObjects(ctx, W, P, objects, !moving);
+    objects.draw(ctx, W, P, !moving);
     drawLines(ctx, W, P, 'road', dpr);
     if (grid) drawHexGrid(ctx, W, P, dpr);
     ctx.font = `${11 * dpr}px sans-serif`; ctx.textBaseline = 'middle';
@@ -82,7 +83,7 @@ export function regionPage(content, inspEl, e, S) {
 
   const at = (ev) => {
     const r = canvas.getBoundingClientRect(), k = canvas.width / r.width;
-    return proj().unproject((ev.clientX - r.left) * k, (ev.clientY - r.top) * k);
+    return unprojector(proj().view)((ev.clientX - r.left) * k, (ev.clientY - r.top) * k);
   };
   let drag = null;
   canvas.addEventListener('pointerdown', (ev) => { canvas.setPointerCapture(ev.pointerId); drag = { x: ev.clientX, y: ev.clientY, centre, moved: false }; });

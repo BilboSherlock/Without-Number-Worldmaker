@@ -1,8 +1,7 @@
 /** The sector hex map: systems, spike lanes, hazards, ships, and the market layers of the economy. */
 import { COLS, ROWS, hexCentre, hexAt, hexCorners, sectorExtent } from '../sector/hex.js';
 import { clamp, TAU } from '../kernel/math.js';
-import { byKey, ATMOSPHERE } from '../data/swn.js';
-import { TRADE_CLASSES } from '../data/trade.js';
+import { ATMOSPHERE } from '../data/swn.js';
 
 export const ATMO_COLOR = { breathable: '#5fd18a', thick: '#3cb8b0', thin: '#9aa3ad', inert: '#6f9ad8', corrosive: '#e6c34d', invasive: '#b36be0', corrinv: '#ef6b6b' };
 export const CLASS_COLOR = { Agricultural: '#7ccf6a', Alien: '#c06bf0', Cosmopolitan: '#4fb8f0', Decadent: '#f06bb4', Industrial: '#f0a24f', Primitive: '#b8a070', Savage: '#e8604a', Tyrannical: '#a0a8c0' };
@@ -139,4 +138,3 @@ export function mapKey(mode) {
   if (mode === 'exchange') return [['strong currency', '#c8c88c'], ['weak currency', '#e6bea0']];
   return ATMOSPHERE.map((a) => [a.n, ATMO_COLOR[a.key]]);
 }
-export { byKey, TRADE_CLASSES };

@@ -12,9 +12,9 @@
  * At the finest levels, trees, shrubs and boulders are placed at true size by a priority-based spacing constraint.
  */
 import { addressOf, latticeVec, neighboursOf, tangentFrame, spacingKm, MAX_LEVEL } from '../kernel/hexgrid.js';
-import { clamp, smoothstep } from '../kernel/math.js';
+import { clamp } from '../kernel/math.js';
 import { BIOMES, BIOME } from '../data/earth.js';
-import { surfaceOf, hashInt, unit, WATER } from './field.js';
+import { surfaceOf, hashInt, unit, WATER, flowing } from './field.js';
 import { solve } from './wfc.js';
 import { townAt, TOWN } from './towns.js';
 
@@ -88,8 +88,7 @@ export class Cover {
       const ice = water === WATER.SEA && W.seaIce && S.value(W.tempAnn, p) < -8;
       return { cls: ice ? C.ICE : depth > Math.max(25, spacingM * 0.02) ? C.DEEP : C.SHALLOW, forced: true, s };
     }
-    if (water === WATER.RIVER) return { cls: C.SHALLOW, forced: true, s };
-    const riverDist = s.riverDist, riverWidth = s.riverWidth;
+    if (flowing(water)) return { cls: C.SHALLOW, forced: true, s };
     const cell = S.warpedCell(p);
     // temperature follows the true height of the ground, not the cell's average
     const temp = S.value(W.tempAnn, p) - 0.0062 * Math.max(0, z - Math.max(0, S.value(W.elev, p))) * (W.params.pressure >= 0.05 ? 1 : 0);
@@ -105,8 +104,8 @@ export class Cover {
     const barren = W.params.pressure < 0.05 || W.params.biosphere === 'none';
     if (barren) return { cls: slope > 0.2 ? C.ROCK : patch(9000, 5) > 0.1 ? C.SAND : C.GRAVEL, forced: false, s };
     const biome = W.biome[cell];
-    const bank = riverDist < riverWidth * 1.5 + 60;
-    if (slope < 0.02 && ((biome === BIOME['Wetland and swamp'] && patch(3000, 3) > -0.2) || (bank && patch(900, 8) > 0.35))) return { cls: C.MARSH, forced: false, s };
+    // floodplains are damp ground: marsh in the hollows of them
+    if (slope < 0.02 && ((biome === BIOME['Wetland and swamp'] && patch(3000, 3) > -0.2) || ((s.plain || s.delta) && patch(700, 8) > (s.delta ? 0 : 0.3)))) return { cls: C.MARSH, forced: false, s };
     const use = W.landUse?.[cell];
     if ((use === 2 || use === 3) && slope < 0.14 && temp > 0 && patch(4000, 29) > -0.15 && patch(600, 41) > -0.45) return { cls: use === 2 ? C.CROP : C.PASTURE, forced: false, s };
     const v = this.#vigour(p, cell, spacingM);
@@ -256,6 +255,16 @@ export class Cover {
     const road = this.surface.nearestLine('road', own.p, 12 + own.radius, 4);
     return road && road.d < road.seg.wa / 2 + own.radius ? null : own;
   }
+
+  /** The objects standing on hexes of the object level, given as face, i and j of each. */
+  objectsOn(level, hexes, from = 0, to = hexes.length) {
+    const out = [];
+    for (let k = from; k < to; k += 3) {
+      const a = { level, face: hexes[k], i: hexes[k + 1], j: hexes[k + 2] }, o = this.objectIn(level, a, neighboursOf(a));
+      if (o) out.push(o);
+    }
+    return out;
+  }
 }
 
 const cache = new WeakMap();
@@ -264,5 +273,3 @@ export function coverOf(W) {
   if (!c) { c = new Cover(W); cache.set(W, c); }
   return c;
 }
-
-export { smoothstep };

@@ -10,15 +10,19 @@
  *
  * The stored line is the road: nothing adds detail to it later.
  */
-import { addressOf, addressVec, neighboursOf, levelForKm, spacingKm, llToVec } from '../kernel/hexgrid.js';
+import { addressOf, addressVec, neighboursOf, levelForKm, spacingKm } from '../kernel/hexgrid.js';
 import { MinHeap } from '../kernel/heap.js';
-import { clamp } from '../kernel/math.js';
+import { WATER, flowing } from '../surface/field.js';
+import { clamp, mixDir } from '../kernel/math.js';
 import { standard, RURAL } from '../ways/standards.js';
-import { roundCorners, stations, profile, earthworks, steepest } from '../ways/alignment.js';
+import { roundCorners, stations, profile, earthworks, steepest, metresBetween } from '../ways/alignment.js';
+import { townVector } from '../surface/siting.js';
 
 /** How far from a town the road is routed on the finest hexes, metres. */
 const APPROACH = 9000;
 const WATER_COST = 25, REUSE = 0.5;
+/** The widest stream a road passes over in a culvert, metres. */
+const CULVERT = 7;
 /**
  * How strongly a search leans toward its goal. It must stay close to the reuse discount: a search that leans much harder never
  * looks aside for the road already there, and neighbouring roads run side by side instead of merging.
@@ -29,9 +33,6 @@ const GRADE = 0.06, RAIL_GRADE = 0.03;
 /** A link needing a longer sea crossing than this is not built, metres. */
 const MAX_FERRY = 60000;
 
-const unitVec = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
-const mixVec = (a, b, t) => unitVec([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
-const metres = (a, b, Rm) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * Rm;
 
 /** One level of fine hexes: what the ground is like at each, found once. */
 class Terrain {
@@ -75,7 +76,7 @@ class Terrain {
     let steps = 0;
     while (heap.length && steps++ < 150000) {
       const n = this.list[heap.pop()], d = n.g;
-      if (heap.lastKey > d + metres(n.v, goal.v, Rm) * PULL + 1) continue; // an older, costlier entry
+      if (heap.lastKey > d + metresBetween(n.v, goal.v, Rm) * PULL + 1) continue; // an older, costlier entry
       if (n === goal) {
         const path = [];
         for (let x = n; x; x = x.prev) path.push(x);
@@ -83,7 +84,7 @@ class Terrain {
       }
       for (const j of this.neighbours(n)) {
         if (j !== goal && !allowed(j)) continue;
-        const len = metres(n.v, j.v, Rm), slope = Math.abs(j.z - n.z) / len;
+        const len = metresBetween(n.v, j.v, Rm), slope = Math.abs(j.z - n.z) / len;
         let cost = len * (1 + Math.min(24, (slope / grade) ** 2));
         if (j.water) cost *= WATER_COST;
         if (j.river && !n.river) cost += this.spacing * 2.5; // better to cross a river once
@@ -91,7 +92,7 @@ class Terrain {
         const next = d + cost;
         if (j.seen === search && next >= j.g) continue;
         j.seen = search; j.g = next; j.prev = n;
-        heap.push(next + metres(j.v, goal.v, Rm) * PULL, j.k);
+        heap.push(next + metresBetween(j.v, goal.v, Rm) * PULL, j.k);
       }
     }
     return null;
@@ -102,7 +103,7 @@ class Terrain {
 function longestWet(nodes, Rm) {
   let worst = 0, run = 0;
   for (let i = 1; i < nodes.length; i++) {
-    run = nodes[i].water ? run + metres(nodes[i - 1].v, nodes[i].v, Rm) : 0;
+    run = nodes[i].water ? run + metresBetween(nodes[i - 1].v, nodes[i].v, Rm) : 0;
     worst = Math.max(worst, run);
   }
   return worst;
@@ -123,10 +124,10 @@ function waypoints(S, far, near, road, townV) {
 
   // near each town the way is found again on the finest hexes, out to where the coarse way leaves the approach
   const approach = (town, nodes) => {
-    let k = nodes.findIndex((n) => metres(n.v, town, S.Rm) > APPROACH);
+    let k = nodes.findIndex((n) => metresBetween(n.v, town, S.Rm) > APPROACH);
     if (k < 0) k = nodes.length - 1;
-    const exit = near.at(nodes[k].v), start = near.at(town), reach = metres(town, nodes[k].v, S.Rm) * 1.35 + 1500;
-    const path = near.route(start, exit, (n) => metres(n.v, town, S.Rm) < reach, grade);
+    const exit = near.at(nodes[k].v), start = near.at(town), reach = metresBetween(town, nodes[k].v, S.Rm) * 1.35 + 1500;
+    const path = near.route(start, exit, (n) => metresBetween(n.v, town, S.Rm) < reach, grade);
     return path && { path, k };
   };
   const key = (t, n) => `${t.level}:${n.id}`;
@@ -135,7 +136,7 @@ function waypoints(S, far, near, road, townV) {
   const lastCoarse = coarse.length - 1 - B.k;
   const out = [{ key: `town:${road.a}`, v: from, town: road.a }];
   if (A.k >= lastCoarse) { // the towns are close enough for one fine search between them
-    const direct = near.route(near.at(from), near.at(to), (n) => metres(n.v, from, S.Rm) + metres(n.v, to, S.Rm) < metres(from, to, S.Rm) * 1.5 + 3000, grade);
+    const direct = near.route(near.at(from), near.at(to), (n) => metresBetween(n.v, from, S.Rm) + metresBetween(n.v, to, S.Rm) < metresBetween(from, to, S.Rm) * 1.5 + 3000, grade);
     if (!direct) return null;
     use(near, direct);
     for (const n of direct.slice(1, -1)) out.push({ key: key(near, n), v: n.v, level: near });
@@ -156,13 +157,13 @@ function straighten(S, pts) {
   const height = pts.map((p) => S.ground(p.v, 60));
   const out = [pts[0].v];
   for (let i = 0; i < pts.length - 1;) {
-    let j = i + 1, steep = Math.abs(height[j] - height[i]) / Math.max(1, metres(pts[i].v, pts[j].v, S.Rm));
+    let j = i + 1, steep = Math.abs(height[j] - height[i]) / Math.max(1, metresBetween(pts[i].v, pts[j].v, S.Rm));
     while (j + 1 < pts.length && j - i < 6) {
-      steep = Math.max(steep, Math.abs(height[j + 1] - height[j]) / Math.max(1, metres(pts[j].v, pts[j + 1].v, S.Rm)));
-      const len = metres(pts[i].v, pts[j + 1].v, S.Rm), steps = Math.max(2, Math.min(40, Math.ceil(len / 150)));
+      steep = Math.max(steep, Math.abs(height[j + 1] - height[j]) / Math.max(1, metresBetween(pts[j].v, pts[j + 1].v, S.Rm)));
+      const len = metresBetween(pts[i].v, pts[j + 1].v, S.Rm), steps = Math.max(2, Math.min(40, Math.ceil(len / 150)));
       let clear = true, last = height[i];
       for (let s = 1; s <= steps && clear; s++) {
-        const v = mixVec(pts[i].v, pts[j + 1].v, s / steps), z = S.ground(v, 60);
+        const v = mixDir(pts[i].v, pts[j + 1].v, s / steps), z = S.ground(v, 60);
         clear = !(S.wet && z <= 0) && Math.abs(z - last) / (len / steps) <= steep * 1.2 + 0.03;
         last = z;
       }
@@ -189,7 +190,7 @@ function level(S, line, at, structures, std) {
     const water = s.water ? s.level : null;
     // under a bridge the profile is not asked to reach the bed
     ground.push(water ?? s.z);
-    floor.push(span?.type === 'bridge' && water !== null ? water + (s.water === 3 ? 2 + s.riverWidth * 0.02 : 6) : null);
+    floor.push(span?.type === 'bridge' && water !== null ? water + (flowing(s.water) ? 2 + s.flowWidth * 0.02 : 6) : null);
     afloat.push(!!span);
   }
   const { z, steep } = profile(at, ground, floor, std.maxGrade);
@@ -210,21 +211,21 @@ function structuresOf(S, pts, tl) {
     open = null;
   };
   for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i], len = metres(a, b, S.Rm);
+    const a = pts[i - 1], b = pts[i], len = metresBetween(a, b, S.Rm);
     // water is only looked for closely where the piece comes near some: low ground, a lake or a river
     const probes = Math.max(1, Math.ceil(len / 300));
     let near = false;
     for (let s = 0; s <= probes && !near; s++) {
-      const v = mixVec(a, b, s / probes), z = S.ground(v, 150);
-      near = (S.wet && z < 160) || S.lakeAt(v, z - 60) || !!S.nearestLine('river', v, 600, 100);
+      const v = mixDir(a, b, s / probes), z = S.ground(v, 150);
+      near = (S.wet && z < 160) || S.lakeAt(v, z - 60) || S.waterNear(v, 600, CULVERT);
     }
     while (next <= run + len) {
       if (near) {
-        const v = mixVec(a, b, len ? (next - run) / len : 0), s = S.natural(v, 8, tmp);
-        if (s.water) {
+        const v = mixDir(a, b, len ? (next - run) / len : 0), s = S.natural(v, 8, tmp);
+        if (s.water && !(s.water === WATER.STREAM && s.flowWidth < CULVERT)) {
           open ??= { from: next, to: next, river: false, width: 0 };
           open.to = next;
-          if (s.water === 3) { open.river = true; open.width = Math.max(open.width, s.riverWidth); }
+          if (flowing(s.water)) { open.river = true; open.width = Math.max(open.width, s.flowWidth); }
         } else close();
       } else close();
       next += 50;
@@ -243,7 +244,7 @@ function structuresOf(S, pts, tl) {
 export function buildRoads(W, S) {
   const g = W.grid, tl = W.techNow ?? W.params.tech;
   const far = new Terrain(S, Math.min(g.level + 4, 11)), near = new Terrain(S, levelForKm(0.2, g.R));
-  const townV = (id) => { const c = W.cities[id]; return Number.isFinite(c.lat) ? llToVec(c.lat, c.lon) : [g.x[c.cell], g.y[c.cell], g.z[c.cell]]; };
+  const townV = (id) => townVector(W, W.cities[id]);
 
   // route in order of importance, so lesser roads join greater ones
   const roads = (W.transport?.roads ?? []).slice().sort((a, b) => b.cls - a.cls || b.traffic - a.traffic);

@@ -1,6 +1,6 @@
 /** The Markets view: the whole sector economy at a glance (worlds, houses, ships, lanes, news) with the selected world's market in the inspector. */
 import { h, $, clear, bus, sparkline, status } from '../app/core.js';
-import { app, selectWorld, setView, currentWorld } from '../app/state.js';
+import { app, selectWorld, currentWorld } from '../app/state.js';
 import { marketBlock, dateOf, cr, MONTH_NAMES } from './market-blocks.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
 import { CLASS_COLOR } from '../render/sector-map.js';
@@ -54,5 +54,3 @@ function render() {
   const w = currentWorld();
   clear(inspEl, w ? h('div', h('h1', w.name), h('div', { class: 'sub' }, 'Market'), marketBlock(w.id, { open: true })) : h('p', { class: 'dim' }, 'Select a world.'));
 }
-
-export { setView };

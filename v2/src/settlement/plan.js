@@ -18,10 +18,9 @@
 import { Rng } from '../kernel/rng.js';
 import { Noise } from '../kernel/noise.js';
 import { Language } from '../kernel/lang.js';
-import { MinHeap } from '../kernel/heap.js';
 import { clamp, lerp, smoothstep } from '../kernel/math.js';
 import { tangentFrame } from '../kernel/hexgrid.js';
-import { surfaceOf, WATER } from '../surface/field.js';
+import { surfaceOf, WATER, flowing } from '../surface/field.js';
 import { coverOf, C } from '../surface/cover.js';
 import { townVector } from '../surface/siting.js';
 import { clipRoads } from '../network/clip.js';
@@ -470,9 +469,12 @@ export function generatePlan(S, ctx) {
   if ((S.planMethod ?? 'graph') === 'graph') {
     try {
       const g = graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, maxArea: (sp0 * 1.25) ** 2 * (S.tier >= 3 ? 1.3 : 1), tl, S, lang, edgeR, reserved });
-      // the graph must account for most of the ground the raster found to be buildable, or the town is too sparse for it
+      // the graph must account for most of the ground the raster found to be buildable, or the town is too sparse for it;
+      // the least it may cover is a quarter of its circle, counting only what of the town's ground is dry
       const rasterArea = blocks.reduce((a, b) => a + b.area, 0), graphArea = g ? g.blocks.reduce((a, b) => a + b.area, 0) : 0;
-      if (g && g.blocks.length >= 3 && graphArea >= Math.max(0.6 * rasterArea, 0.25 * Math.PI * R * R)) { blocks = g.blocks; graph = g.graph; blockId.fill(-1); for (const b of blocks) rasteriseBlock(b, blockId, grid); }
+      let within = 0, dry = 0;
+      for (let i = 0; i < N; i++) if (grid.inFrame(i) && inBuilt(grid.x[i], grid.y[i])) { within++; if (!water[i]) dry++; }
+      if (g && g.blocks.length >= 3 && graphArea >= Math.max(0.6 * rasterArea, 0.25 * Math.PI * R * R * (dry / Math.max(1, within)))) { blocks = g.blocks; graph = g.graph; blockId.fill(-1); for (const b of blocks) rasteriseBlock(b, blockId, grid); }
     } catch (e) { console.warn('worldmaker: street graph failed, using the raster plan', e); graph = null; }
   }
   plan.method = graph ? 'graph' : 'raster';
@@ -591,7 +593,7 @@ function groundFromSurface(W, town, { elev, water, marsh, grid }) {
     const p = surface.offset(centre, grid.x[i] - grid.width / 2, grid.height / 2 - grid.y[i], frame);
     const s = surface.natural(p, res, tmp); // a town is planned on the ground as nature left it, not on its own earthworks
     elev[i] = s.z;
-    if (s.water) { water[i] = s.water === WATER.RIVER ? 2 : 1; if (!(i % 7)) levels.push(s.level); }
+    if (s.water && !(s.water === WATER.STREAM && s.flowWidth < grid.cs)) { water[i] = flowing(s.water) ? 2 : 1; if (!(i % 7)) levels.push(s.level); }
     else if (cover.classAt(level, p) === C.MARSH) marsh[i] = 1;
   }
   levels.sort((a, b) => a - b);

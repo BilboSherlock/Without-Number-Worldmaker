@@ -12,6 +12,25 @@ import { clamp } from '../kernel/math.js';
 import { MinHeap } from '../kernel/heap.js';
 import { effortBetween } from './advantage.js';
 
+/**
+ * The cheapest way over a graph of links between towns from one of them to all others.
+ * @param {{to:number, link:object, cost:number}[][]} next the links leaving each town
+ * @returns {{dist: Float64Array, via: {from:number, link:object}[]}} the cost to each, and the link by which it is reached
+ */
+export function cheapest(next, start) {
+  const dist = new Float64Array(next.length).fill(Infinity), via = new Array(next.length), heap = new MinHeap(64);
+  dist[start] = 0; heap.push(0, start);
+  while (heap.length) {
+    const u = heap.pop();
+    if (heap.lastKey > dist[u]) continue;
+    for (const { to, link, cost } of next[u]) {
+      const d = dist[u] + cost;
+      if (d < dist[to]) { dist[to] = d; via[to] = { from: u, link }; heap.push(d, to); }
+    }
+  }
+  return { dist, via };
+}
+
 /** A link longer than this, as the crow flies, is left to sea and air. */
 const MAX_LAND_KM = 1700;
 /** A direct road is worth building only if it cuts the journey by this factor. */
@@ -84,20 +103,6 @@ export class Connections {
       next[i].push({ to: j, link, cost }); next[j].push({ to: i, link, cost });
     }
     return next;
-  }
-
-  #from(next, start) {
-    const dist = new Float64Array(next.length).fill(Infinity), via = new Array(next.length), heap = new MinHeap(64);
-    dist[start] = 0; heap.push(0, start);
-    while (heap.length) {
-      const u = heap.pop();
-      if (heap.lastKey > dist[u]) continue;
-      for (const step of next[u]) {
-        const d = dist[u] + step.cost;
-        if (d < dist[step.to]) { dist[step.to] = d; via[step.to] = { from: u, link: step.link }; heap.push(d, step.to); }
-      }
-    }
-    return { dist, via };
   }
 
   /** Which towns are joined by land to which: a label for each. */
@@ -193,7 +198,7 @@ export class Connections {
     let budget = Math.ceil(towns.length / 25), looked = 0;
     for (const w of wanted) {
       if (budget <= 0 || looked++ > 60 || w.demand < usual * 0.5) break;
-      const around = this.#from(next, w.i).dist[w.j];
+      const around = cheapest(next, w.i).dist[w.j];
       if (around < this.effort(w.a, w.b) * WORTH) continue;
       const l = this.#link(w.a, w.b, 'road', year);
       if (l) { count(l); budget--; note?.(`A direct road is opened between ${w.a.name} and ${w.b.name}.`, w.a.total > w.b.total ? w.a : w.b); }
@@ -206,7 +211,7 @@ export class Connections {
     const next = this.#graph(towns), raw = [], halves = reachAt(tech);
     for (const l of this.links) l.traffic = 0;
     for (let i = 0; i < towns.length; i++) {
-      const { dist, via } = this.#from(next, i);
+      const { dist, via } = cheapest(next, i);
       let reach = 0;
       for (let j = 0; j < towns.length; j++) {
         if (j === i || !Number.isFinite(dist[j])) continue;

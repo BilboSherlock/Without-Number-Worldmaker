@@ -4,7 +4,7 @@
  * bauxite on tropical laterite, brines and evaporites in arid basins, geothermal fields over volcanism...).
  */
 import { clamp, smoothstep } from '../kernel/math.js';
-import { SETTING, BOUNDARY } from './tectonics.js';
+import { SETTING } from './tectonics.js';
 import { SOILS, DEPOSITS } from '../data/earth.js';
 
 const slopeOf = (g, elev, c) => {
@@ -127,5 +127,3 @@ function placeDeposits(W, P, rng, noise) {
   }
   W.deposits = out;
 }
-
-export { BOUNDARY };

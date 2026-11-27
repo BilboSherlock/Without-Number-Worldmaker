@@ -6,10 +6,9 @@
  *
  * Heights are metres, distances kilometres.
  */
-import { clamp, gauss, smoothstep } from '../kernel/math.js';
+import { clamp, gauss, smoothstep, norm3 } from '../kernel/math.js';
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Visit every cell within `radius` km of a cell, with the distance as a share of the radius. */
 function within(g, centre, radius, fn) {
@@ -62,7 +61,7 @@ export function scatteredLandforms(g, P, rng, noise, elev, crust, volc) {
   // rifts within a plate: a sunken floor between raised shoulders, along part of a great circle
   for (let n = 0, count = rng.int(0, 2) + (P.freakGeology ? 2 : 0); n < count; n++) {
     const centre = somewhere(), a = [g.x[centre], g.y[centre], g.z[centre]];
-    const b = unit(cross(rng.unitVec(), a)), normal = cross(a, b), length = (1200 + rng.next() * 1600) / g.R, wiggle = rng.next() * 6.28;
+    const b = norm3(cross(rng.unitVec(), a)), normal = cross(a, b), length = (1200 + rng.next() * 1600) / g.R, wiggle = rng.next() * 6.28;
     for (let c = 0; c < g.N; c++) {
       if (!crust[c]) continue;
       const x = g.x[c], y = g.y[c], z = g.z[c], along = Math.atan2(x * b[0] + y * b[1] + z * b[2], x * a[0] + y * a[1] + z * a[2]);
@@ -73,7 +72,7 @@ export function scatteredLandforms(g, P, rng, noise, elev, crust, volc) {
       elev[c] += fade * (-500 * gauss(d, 40) + 350 * gauss(Math.abs(d) - 100, 55));
       volc[c] = Math.min(1, volc[c] + fade * 0.3 * gauss(d, 70));
     }
-    const mid = unit([a[0] + b[0] * Math.tan(length / 2), a[1] + b[1] * Math.tan(length / 2), a[2] + b[2] * Math.tan(length / 2)]);
+    const mid = norm3([a[0] + b[0] * Math.tan(length / 2), a[1] + b[1] * Math.tan(length / 2), a[2] + b[2] * Math.tan(length / 2)]);
     found.push({ kind: 'rift', cell: g.cellOfVec(mid), radius: (length * g.R) / 2 });
   }
 

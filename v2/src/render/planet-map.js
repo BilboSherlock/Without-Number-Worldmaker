@@ -5,12 +5,12 @@
  * map is equirectangular from orbit and turns true to scale about the view's latitude as you zoom in. Pan with the mouse,
  * zoom with the wheel.
  */
-import { clamp, DEG, TAU, valueNoise, smoothstep, wrapLon } from '../kernel/math.js';
+import { clamp, DEG, TAU, valueNoise, smoothstep, wrapLon, norm3 } from '../kernel/math.js';
+import { latLonOf, unprojector } from '../kernel/projection.js';
 import { HexSphereGrid, llToVec, vecToLl, addressOf, spacingKm } from '../kernel/hexgrid.js';
 import { townPosition } from '../surface/siting.js';
-import { GroundRenderer, DETAIL_LAYERS, drawLines, drawObjects, drawHexGrid, drawScaleBar, hexPath, hexLevelFor } from './surface-render.js';
-import { layerById, layerColors, oceanColor, LAYERS } from './layers.js';
-import { BIOMES } from '../data/earth.js';
+import { GroundRenderer, DETAIL_LAYERS, drawLines, ObjectLayer, drawHexGrid, drawScaleBar, hexPath, hexLevelFor } from './surface-render.js';
+import { layerById, layerColors, oceanColor } from './layers.js';
 import { paintPlan, paintLabels, hitPlan, ALL_LAYERS } from './town-paint.js';
 import { surfaceOf } from '../surface/field.js';
 import { placeTown } from '../surface/towns.js';
@@ -42,7 +42,7 @@ export class PlanetMap {
     this.buf = document.createElement('canvas'); this.bctx = this.buf.getContext('2d');
     this.moving = false; this.dirty = true; this.pending = false; this.idleTimer = 0;
     this.ground = new GroundRenderer(() => this.invalidate());
-    this.objects = {}; // trees and rocks last found, kept while the view moves
+    this.objects = new ObjectLayer(() => this.invalidate());
     this.hex = null; // the picked reference hex, any level
     // the GPU draws the ground on a canvas behind this one; this canvas keeps only the vector overlays
     this.gl = null; this.renderer = 'cpu';
@@ -80,7 +80,7 @@ export class PlanetMap {
 
   /** Centre on a cell at a zoom (1 = whole world). */
   goTo(cell, zoom) {
-    if (this.W) this.goToPoint(this.W.grid.lat[cell], this.W.grid.lon[cell], zoom);
+    if (this.W) this.goToPoint(...surfaceOf(this.W).cellLatLon(cell), zoom);
   }
 
   goToPoint(lat, lon, zoom) {
@@ -123,17 +123,25 @@ export class PlanetMap {
     return this.scale / (1 + (Math.max(0.08, Math.cos(this.view.lat)) - 1) * near);
   }
 
+  /** The radius of the globe, canvas pixels. */
+  get radius() { return (Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * this.view.zoom; }
+
   /** Metres per canvas pixel at the centre of the view. */
   get mpp() {
     const Rm = this.W.grid.R * 1000;
-    return this.projection === 'flat' ? Rm / this.scaleY : Rm / ((Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * this.view.zoom);
+    return this.projection === 'flat' ? Rm / this.scaleY : Rm / this.radius;
+  }
+
+  /** The current view as plain data (kernel/projection.js). */
+  get spec() {
+    const { width, height } = this.canvas, { lat, lon } = this.view;
+    return this.projection === 'flat' ? { kind: 'flat', width, height, lat, lon, kx: this.scale, ky: this.scaleY } : { kind: 'globe', width, height, lat, lon, radius: this.radius };
   }
 
   /** The current view as the surface renderer wants it. */
   proj() {
     return {
-      width: this.canvas.width, height: this.canvas.height, mpp: this.mpp, centre: llToVec(this.view.lat, this.view.lon),
-      unproject: (x, y) => { const ll = this.unproject(x, y); return ll ? llToVec(ll[0], ll[1]) : null; },
+      view: this.spec, width: this.canvas.width, height: this.canvas.height, mpp: this.mpp, centre: llToVec(this.view.lat, this.view.lon),
       project: (v) => this.project(Math.asin(clamp(v[1], -1, 1)), Math.atan2(v[2], v[0])),
       ...(this.projection === 'flat' ? { kx: this.scale, ky: this.scaleY } : {}),
     };
@@ -142,18 +150,7 @@ export class PlanetMap {
   /* ---------- projections ---------- */
 
   /** Screen pixel → [lat, lon] or null off the map (canvas pixels). */
-  unproject(px, py) {
-    const { width: w, height: h } = this.canvas, v = this.view;
-    if (this.projection === 'flat') {
-      const s = this.scale, lat = v.lat - (py - h / 2) / this.scaleY;
-      if (lat > HALF_PI || lat < -HALF_PI) return null;
-      return [lat, wrapLon(v.lon + (px - w / 2) / s)];
-    }
-    const r = (Math.min(w, h) / 2) * 0.92 * v.zoom, x = (px - w / 2) / r, y = -(py - h / 2) / r, d = x * x + y * y;
-    if (d > 1) return null;
-    const z = Math.sqrt(1 - d), sp = Math.sin(v.lat), cp = Math.cos(v.lat);
-    return [Math.asin(clamp(z * sp + y * cp, -1, 1)), wrapLon(v.lon + Math.atan2(x, z * cp - y * sp))];
-  }
+  unproject(px, py) { return latLonOf(this.spec, px, py); }
 
   /** [lat, lon] → [px, py, visible]. */
   project(lat, lon) {
@@ -162,7 +159,7 @@ export class PlanetMap {
       let dl = wrapLon(lon - v.lon);
       return [w / 2 + dl * this.scale, h / 2 - (lat - v.lat) * this.scaleY, true];
     }
-    const r = (Math.min(w, h) / 2) * 0.92 * v.zoom, dl = lon - v.lon, cp = Math.cos(lat), sp = Math.sin(lat), c0 = Math.cos(v.lat), s0 = Math.sin(v.lat);
+    const r = this.radius, dl = lon - v.lon, cp = Math.cos(lat), sp = Math.sin(lat), c0 = Math.cos(v.lat), s0 = Math.sin(v.lat);
     const x = cp * Math.sin(dl), y = c0 * sp - s0 * cp * Math.cos(dl), z = s0 * sp + c0 * cp * Math.cos(dl);
     return [w / 2 + x * r, h / 2 - y * r, z > 0];
   }
@@ -173,7 +170,7 @@ export class PlanetMap {
     const ll = this.unproject((clientX - rect.left) * sx, (clientY - rect.top) * sx);
     if (!ll) return null;
     const v = llToVec(ll[0], ll[1]), level = hexLevelFor(this.W, this.proj(), 34 * (this.dpr ?? 1));
-    return { cell: this.W.grid.cellOf(ll[0], ll[1]), lat: ll[0], lon: ll[1], hex: addressOf(level, v[0], v[1], v[2]) };
+    return { cell: surfaceOf(this.W).cellOf(v), lat: ll[0], lon: ll[1], hex: addressOf(level, v[0], v[1], v[2]) };
   }
 
   /* ---------- drawing ---------- */
@@ -203,18 +200,23 @@ export class PlanetMap {
     const { canvas, W } = this, g = W.grid, P = W.params, v = this.view, flat = this.projection === 'flat';
     const layer = layerById(this.layerId), key = `${layer.id}:${layer.monthly ? this.month : -1}`;
     if (this.glKey !== key) { this.gl.setColors(g, layerColors(W, layer, this.month)); this.glKey = key; }
-    const w = canvas.width, h = canvas.height, s = this.scale, r = (Math.min(w, h) / 2) * 0.92 * v.zoom;
+    const w = canvas.width, h = canvas.height, s = this.scale, r = this.radius;
     const pxPerCell = (flat ? s : r) * g.step;
     this.gl.draw({
       width: w, height: h, lon: v.lon, lat: v.lat, scale: s, scaleY: this.scaleY, globeR: r, globe: !flat,
       detailAmp: clamp(pxPerCell / 6, 0, 1) * 520 * (P.radius / 6371) ** 0.5, exag: clamp(0.35 + 0.1 * Math.log2(Math.max(1, pxPerCell)), 0.2, 1.1),
       shade: layer.shade ?? 0.7, pxPerCell, smooth: layer.smooth, oceanDim: (layer.ocean ?? 'layer') !== 'layer', kind: layer.id === 'satellite' ? 1 : layer.id === 'elevation' ? 2 : 0, wet: P.hasOceans,
     });
-    if (!flat && P.pressure >= 0.05) { // atmosphere rim
-      const ctx = this.ctx, grad = ctx.createRadialGradient(w / 2, h / 2, r * 0.96, w / 2, h / 2, r * 1.05);
-      grad.addColorStop(0, 'rgba(120,170,255,0.28)'); grad.addColorStop(1, 'rgba(120,170,255,0)');
-      ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(w / 2, h / 2, r * 1.05, 0, TAU); ctx.fill();
-    }
+    this.#atmosphere();
+  }
+
+  /** The air seen edge-on round a globe that has any. */
+  #atmosphere() {
+    if (this.projection === 'flat' || this.W.params.pressure < 0.05) return;
+    const { ctx } = this, w = this.canvas.width, h = this.canvas.height, r = this.radius;
+    const grad = ctx.createRadialGradient(w / 2, h / 2, r * 0.96, w / 2, h / 2, r * 1.05);
+    grad.addColorStop(0, 'rgba(120,170,255,0.28)'); grad.addColorStop(1, 'rgba(120,170,255,0)');
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(w / 2, h / 2, r * 1.05, 0, TAU); ctx.fill();
   }
 
   #renderImage(q) {
@@ -226,7 +228,7 @@ export class PlanetMap {
     const smooth = layer.smooth, shadeK = layer.shade ?? 0.7, oceanMode = layer.ocean ?? 'layer';
     const elev = W.elev, wet = P.hasOceans, st = { c: [0, 0, 0], w: [0, 0, 0] };
     const v = this.view, flat = this.projection === 'flat';
-    const s = flat ? this.scale / q : 0, sy = flat ? this.scaleY / q : 0, r = flat ? 0 : (Math.min(w, h) / 2) * 0.92 * v.zoom, sp0 = Math.sin(v.lat), cp0 = Math.cos(v.lat);
+    const s = flat ? this.scale / q : 0, sy = flat ? this.scaleY / q : 0, r = flat ? 0 : this.radius / q, sp0 = Math.sin(v.lat), cp0 = Math.cos(v.lat);
     // relief detail frequency follows the zoom so features stay sharp
     const pxPerCell = flat ? s * g.step : r * g.step;
     const detailAmp = clamp(pxPerCell / 6, 0, 1) * 520 * (P.radius / 6371) ** 0.5, freq0 = 1 / g.step;
@@ -297,12 +299,7 @@ export class PlanetMap {
     this.bctx.putImageData(img, 0, 0);
     this.ctx.imageSmoothingEnabled = q > 1;
     this.ctx.drawImage(this.buf, 0, 0, this.canvas.width, this.canvas.height);
-    if (!flat && P.pressure >= 0.05) { // atmosphere rim
-      const { width: cw, height: ch } = this.canvas, rad = (Math.min(cw, ch) / 2) * 0.92 * v.zoom;
-      const grad = this.ctx.createRadialGradient(cw / 2, ch / 2, rad * 0.96, cw / 2, ch / 2, rad * 1.05);
-      grad.addColorStop(0, 'rgba(120,170,255,0.28)'); grad.addColorStop(1, 'rgba(120,170,255,0)');
-      this.ctx.fillStyle = grad; this.ctx.beginPath(); this.ctx.arc(cw / 2, ch / 2, rad * 1.05, 0, TAU); this.ctx.fill();
-    }
+    this.#atmosphere();
   }
 
   /* ---------- overlays ---------- */
@@ -311,7 +308,7 @@ export class PlanetMap {
     const { ctx, W, prep } = this, on = this.overlays;
     if (!W || !prep) return;
     const dpr = this.dpr ?? 1, z = this.view.zoom, flat = this.projection === 'flat';
-    const pxPerCell = (flat ? this.scale : (Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * z) * W.grid.step;
+    const pxPerCell = (flat ? this.scale : this.radius) * W.grid.step;
     const proj = this.proj();
     this.#placeTowns(proj);
     // closer than a simulation hex, the ground comes from the continuous surface
@@ -339,7 +336,7 @@ export class PlanetMap {
       ctx.stroke();
     }
     if (on.has('rivers')) drawLines(ctx, W, proj, 'river', dpr);
-    if (detail) drawObjects(ctx, W, proj, this.objects, !this.moving);
+    if (detail) this.objects.draw(ctx, W, proj, !this.moving);
     if (on.has('roads')) drawLines(ctx, W, proj, 'road', dpr, this.townStyle.year);
     if (on.has('sea')) { ctx.setLineDash([6 * dpr, 5 * dpr]); ctx.strokeStyle = 'rgba(140,210,255,0.8)'; ctx.lineWidth = dpr * 1.2; ctx.beginPath(); for (const path of prep.sea) { if (path.built > this.townStyle.year) continue; let first = true, px0 = 0; for (let i = 0; i < path.length; i += 2) { const p = P(path[i], path[i + 1]); if (!p[2] || (flat && !first && Math.abs(p[0] - px0) > this.canvas.width / 2)) { first = true; continue; } first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; px0 = p[0]; } } ctx.stroke(); ctx.setLineDash([]); }
     if (on.has('air')) { ctx.setLineDash([2 * dpr, 6 * dpr]); ctx.strokeStyle = 'rgba(255,230,140,0.7)'; ctx.lineWidth = dpr; ctx.beginPath(); for (let i = 0; i < prep.air.length; i += 4) { const s = seg(prep.air, i); if (s && inView(s[0][0], s[0][1])) { ctx.moveTo(s[0][0], s[0][1]); ctx.lineTo(s[1][0], s[1][1]); } } ctx.stroke(); ctx.setLineDash([]); }
@@ -460,7 +457,7 @@ export class PlanetMap {
   /** What part of a drawn town is under a screen point: its building, street, block, gate or place. */
   townHit(clientX, clientY) {
     if (!this.drawnTowns.length) return null;
-    const rect = this.canvas.getBoundingClientRect(), s = this.canvas.width / rect.width, v = this.proj().unproject((clientX - rect.left) * s, (clientY - rect.top) * s);
+    const rect = this.canvas.getBoundingClientRect(), s = this.canvas.width / rect.width, v = unprojector(this.spec)((clientX - rect.left) * s, (clientY - rect.top) * s);
     if (!v) return null;
     for (const { placed, k } of this.drawnTowns) {
       const q = placed.toPlan(v);
@@ -490,7 +487,7 @@ export class PlanetMap {
         if (drag.moved) {
           const k = this.canvas.width / c.getBoundingClientRect().width;
           if (this.projection === 'flat') { this.view.lon = wrapLon(drag.lon - (dx * k) / this.scale); this.view.lat = clamp(drag.lat + (dy * k) / this.scaleY, -HALF_PI, HALF_PI); }
-          else { const rad = (Math.min(this.canvas.width, this.canvas.height) / 2) * 0.92 * this.view.zoom; this.view.lon = wrapLon(drag.lon - (dx * k) / rad / Math.max(0.2, Math.cos(this.view.lat))); this.view.lat = clamp(drag.lat + (dy * k) / rad, -HALF_PI * 0.98, HALF_PI * 0.98); }
+          else { const rad = this.radius; this.view.lon = wrapLon(drag.lon - (dx * k) / rad / Math.max(0.2, Math.cos(this.view.lat))); this.view.lat = clamp(drag.lat + (dy * k) / rad, -HALF_PI * 0.98, HALF_PI * 0.98); }
           this.moving = true; this.invalidate(); settle(); this.hooks.onView?.(this.view);
         }
       } else this.hooks.onHover?.(this.pick(e.clientX, e.clientY), e, this.townHit(e.clientX, e.clientY));
@@ -527,7 +524,6 @@ export class PlanetMap {
 
 /* ---------- helpers ---------- */
 
-
 /** A town's people in a year: its share, then, of the people it has now. */
 function popIn(c, year) {
   const curve = c.curve;
@@ -546,13 +542,14 @@ function popIn(c, year) {
 
 /** Precompute the vector overlays of a world as flat arrays of latitude/longitude. */
 function prepare(W) {
-  const g = W.grid, P = W.params, N = g.N;
+  const g = W.grid, P = W.params, N = g.N, surface = surfaceOf(W);
   const out = { borders: [], sea: [], air: [], wind: [], cities: [], deposits: [], ruins: [], sites: [], ports: [], labels: [] };
+  // what the simulation records of a cell is marked where that cell's ground lies
+  const marked = (c, more) => { const [lat, lon] = surface.cellLatLon(c); return { lat, lon, ...more }; };
   if (W.owner) {
     // a border is the shared edge of two hexes with different owners
     const corner = (c, a, b) => {
-      const x = g.x[c] + g.x[a] + g.x[b], y = g.y[c] + g.y[a] + g.y[b], z = g.z[c] + g.z[a] + g.z[b];
-      return vecToLl(x, y, z);
+      return vecToLl(...surface.warp.from(norm3([g.x[c] + g.x[a] + g.x[b], g.y[c] + g.y[a] + g.y[b], g.z[c] + g.z[a] + g.z[b]])));
     };
     for (let c = 0; c < N; c++) {
       const o = W.owner[c];
@@ -566,7 +563,7 @@ function prepare(W) {
     }
   }
   out.borders = Float32Array.from(out.borders);
-  const pathLL = (cells) => { const a = []; for (const c of cells) a.push(g.lat[c], g.lon[c]); return a; };
+  const pathLL = (cells) => cells.flatMap((c) => surface.cellLatLon(c));
   const T = W.transport;
   if (T) {
         for (const l of T.seaLanes) out.sea.push(Object.assign(pathLL(l.path), { built: l.built ?? 0 }));
@@ -576,17 +573,15 @@ function prepare(W) {
   } else out.air = new Float32Array(0);
   // wind arrows on a sparse lattice
   const coarse = new HexSphereGrid(3, g.R); // one arrow per hex of level 3
-  for (let i = 0; i < coarse.N; i++) { const c = g.cellAt(coarse.x[i], coarse.y[i], coarse.z[i]); out.wind.push(g.lat[c], g.lon[c], W.windU[c], W.windV[c]); }
+  for (let i = 0; i < coarse.N; i++) { const c = surface.cellOf([coarse.x[i], coarse.y[i], coarse.z[i]]); out.wind.push(coarse.lat[i], coarse.lon[i], W.windU[c], W.windV[c]); }
   out.wind = Float32Array.from(out.wind);
   (W.aliveCities ?? []).forEach((c, rank) => out.cities.push({ id: c.id, name: c.name, lat: townPosition(W, c)[0], lon: townPosition(W, c)[1], pop: c.pop, rank, capital: c.roles.includes('capital'), founded: c.founded, curve: c.curve ?? [] }));
   const depColor = { iron: '#b04a3c', copper: '#d9843c', tin: '#9aa7b3', nickel: '#8fd0c0', gold: '#ffd24a', gems: '#d36bd6', diamond: '#bfefff', coal: '#222', oil: '#111', bauxite: '#c0654a', uranium: '#7be25d', salt: '#fff', lithium: '#e6a3ff', sulfur: '#f2ee4a', rareearth: '#ff7aa8', geothermal: '#ff5a3c', ice: '#cfe8ff' };
-  for (const d of W.deposits ?? []) out.deposits.push({ lat: g.lat[d.cell], lon: g.lon[d.cell], color: depColor[d.type] ?? '#fff' });
-  for (const r of W.ruins ?? []) out.ruins.push({ lat: g.lat[r.cell], lon: g.lon[r.cell] });
-  for (const s of W.perilousSites ?? []) out.sites.push({ lat: g.lat[s.cell], lon: g.lon[s.cell], color: s.kind === 'danger' ? '#ff6a4a' : '#6af0c0' });
-  for (const s of W.sites ?? []) out.sites.push({ lat: g.lat[s.cell], lon: g.lon[s.cell], color: s.kind === 'ruin' ? '#c8a0ff' : '#ffd070' });
+  for (const d of W.deposits ?? []) out.deposits.push(marked(d.cell, { color: depColor[d.type] ?? '#fff' }));
+  for (const r of W.ruins ?? []) out.ruins.push(marked(r.cell));
+  for (const s of W.perilousSites ?? []) out.sites.push(marked(s.cell, { color: s.kind === 'danger' ? '#ff6a4a' : '#6af0c0' }));
+  for (const s of W.sites ?? []) out.sites.push(marked(s.cell, { color: s.kind === 'ruin' ? '#c8a0ff' : '#ffd070' }));
   const lbl = { Continent: [15, '#fff', 0, true], Ocean: [14, '#bfe3ff', 0, true], Sea: [12, '#bfe3ff', 1, true], Island: [11, '#fff', 1.4, false], Isle: [10, '#eee', 3, false], Mountains: [11, '#f4e4cc', 1.2, true], River: [10, '#9fd4ff', 3, true], Lake: [10, '#9fd4ff', 2.4, true], 'Salt lake': [10, '#d8ecff', 2.4, true], Forest: [11, '#b9f0a8', 2.2, true], Desert: [11, '#ffe39a', 2.2, true], Plain: [11, '#dff0a0', 2.4, true], Tundra: [11, '#e0ecf2', 2.6, true], Swamp: [10, '#b5d9c4', 3, true], Plateau: [10, '#f0d8b8', 2.2, true], Rift: [10, '#f0c8a0', 2.4, true], 'Table mountain': [10, '#f4e4cc', 3, true], Spire: [10, '#f4e4cc', 3, true], Pit: [10, '#e8b8a0', 2.4, true] };
-  for (const f of W.features ?? []) { const l = lbl[f.type]; if (l) out.labels.push({ name: f.name, lat: g.lat[f.cell], lon: g.lon[f.cell], size: l[0], color: l[1], tier: l[2], italic: l[3] }); }
+  for (const f of W.features ?? []) { const l = lbl[f.type]; if (l) out.labels.push(marked(f.cell, { name: f.name, size: l[0], color: l[1], tier: l[2], italic: l[3] })); }
   return out;
 }
-
-export { LAYERS, BIOMES, smoothstep };

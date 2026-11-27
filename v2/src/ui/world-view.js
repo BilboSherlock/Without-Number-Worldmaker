@@ -1,6 +1,6 @@
 /** The Surface view: the planet map with its 30-odd layers and overlays, the world form, and the cell / town / world inspector. */
-import { h, $, $$, clear, bus, status, toast, download } from '../app/core.js';
-import { app, currentWorld, simulated, simulateWorld, paramsFor, editParams, resetParams, setView, selectWorld, worldOf } from '../app/state.js';
+import { h, $, clear, bus, status, toast, download } from '../app/core.js';
+import { app, currentWorld, simulated, simulateWorld, paramsFor, editParams, resetParams, setView, selectWorld } from '../app/state.js';
 import { PlanetMap, OVERLAYS } from '../render/planet-map.js';
 import { availableLayers, layerById, MONTHS } from '../render/layers.js';
 import { ATMOSPHERE, TEMPERATURE, BIOSPHERE, POPULATION, TECH, TAGS, tagByName } from '../data/swn.js';
@@ -9,7 +9,7 @@ import { initRoutes, routePlanner, routeEnds, clearRoute } from './routes.js';
 import { cellInspector, townInspector, worldOverview } from './inspect-planet.js';
 import { marketBlock } from './market-blocks.js';
 import { BIOMES } from '../data/earth.js';
-import { fmtCompact, fmtInt, DEG } from '../kernel/math.js';
+import { fmtInt, DEG } from '../kernel/math.js';
 import { fmtLatLon, formatAddress, parseAddress, addressVec, llToVec } from '../kernel/hexgrid.js';
 import { townPosition } from '../surface/siting.js';
 import { openSettlementForTown, townEntry, buildTown, inspectTownPart } from './settlement-view.js';
@@ -333,5 +333,3 @@ function refreshRail() {
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: P.coupled, onchange: (e) => editParams(id, { coupled: e.target.checked }) }), 'Couple erosion ⇄ climate')))),
   );
 }
-
-export { OVERLAYS, DEG, fmtCompact, worldOf, download, toast, $$ };

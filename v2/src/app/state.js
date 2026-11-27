@@ -137,5 +137,3 @@ export async function simulateWorld(worldId = app.worldId) {
     bus.emit('world', worldId);
   }
 }
-
-export { applyWorldRules };

@@ -8,11 +8,11 @@
  * Pure: points are unit vectors on the sphere of radius `Rm` metres, heights are metres.
  */
 
-const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+import { norm3, dot3, chord3 } from '../kernel/math.js';
+
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const metresBetween = (a, b, Rm) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * Rm;
+export const metresBetween = (a, b, Rm) => chord3(a, b) * Rm;
 
 /**
  * Round every corner of a line to a circular arc of `radius` metres, or as near it as the two sides allow (an arc takes at
@@ -24,16 +24,16 @@ export function roundCorners(pts, Rm, radius) {
   for (let i = 1; i + 1 < pts.length; i++) {
     const b = pts[i], toA = sub(pts[i - 1], b), toC = sub(pts[i + 1], b), la = Math.hypot(...toA), lc = Math.hypot(...toC);
     if (!la || !lc) continue;
-    const u = unit(toA), v = unit(toC), between = Math.acos(Math.max(-1, Math.min(1, dot(u, v)))), turn = Math.PI - between;
+    const u = norm3(toA), v = norm3(toC), between = Math.acos(Math.max(-1, Math.min(1, dot3(u, v)))), turn = Math.PI - between;
     if (turn < 0.02 || between < 0.05) { out.push(b); continue; }
     // the tangent length an arc of this radius needs, limited by the sides
     const tangent = Math.min((radius / Rm) * Math.tan(turn / 2), la * 0.49, lc * 0.49);
-    const from = add(b, u, tangent), to = add(b, v, tangent), centre = add(b, unit(add(u, v)), tangent / Math.cos(between / 2));
-    const r0 = sub(from, centre), r1 = sub(to, centre), sweep = Math.acos(Math.max(-1, Math.min(1, dot(unit(r0), unit(r1)))));
+    const from = add(b, u, tangent), to = add(b, v, tangent), centre = add(b, norm3(add(u, v)), tangent / Math.cos(between / 2));
+    const r0 = sub(from, centre), r1 = sub(to, centre), sweep = Math.acos(Math.max(-1, Math.min(1, dot3(norm3(r0), norm3(r1)))));
     const pieces = Math.max(2, Math.ceil(sweep / (Math.PI / 24)));
     for (let k = 0; k <= pieces; k++) {
       const t = k / pieces, s = Math.sin(sweep) || 1, wa = Math.sin((1 - t) * sweep) / s, wb = Math.sin(t * sweep) / s;
-      out.push(unit([centre[0] + r0[0] * wa + r1[0] * wb, centre[1] + r0[1] * wa + r1[1] * wb, centre[2] + r0[2] * wa + r1[2] * wb]));
+      out.push(norm3([centre[0] + r0[0] * wa + r1[0] * wb, centre[1] + r0[1] * wa + r1[1] * wb, centre[2] + r0[2] * wa + r1[2] * wb]));
     }
   }
   out.push(pts.at(-1));
@@ -50,7 +50,7 @@ export function stations(pts, Rm, every) {
     const n = Math.max(1, Math.ceil(len / every));
     for (let k = 1; k <= n; k++) {
       const t = k / n;
-      out.push(k === n ? b : unit([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]));
+      out.push(k === n ? b : norm3([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]));
       at.push(run + len * t);
     }
     run += len;

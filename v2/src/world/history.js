@@ -10,10 +10,9 @@
  */
 import { workReach } from './commerce.js';
 import { harmOf } from './events.js';
-import { clamp, gauss, smoothstep, lerp, DEG } from '../kernel/math.js';
+import { clamp, gauss, smoothstep, lerp } from '../kernel/math.js';
 import { HexSphereGrid } from '../kernel/hexgrid.js';
 import { Language } from '../kernel/lang.js';
-import { Rng } from '../kernel/rng.js';
 import { PURPOSES, PATRON_KINDS, GOVERNMENTS, governmentForm, DIVIDED_TAGS, RELIGIONS, WAR_CAUSES, COLLAPSE_CAUSES, FACILITY_RULES } from '../data/civ.js';
 import { rollDisasters } from './hazards.js';
 import { BIOME } from '../data/earth.js';
@@ -615,5 +614,3 @@ function makeRuins(W, P, rng, cands, start, lang, alien) {
   void g;
   return out;
 }
-
-export { Rng };

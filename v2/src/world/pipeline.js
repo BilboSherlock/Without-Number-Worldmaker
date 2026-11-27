@@ -136,8 +136,7 @@ function emptyCivilisation(W, P) {
  */
 export function packWorld(W) {
   const out = { ...W };
-  delete out.grid;
-  out.gridSpec = { level: W.grid.level, radius: W.grid.R };
+  out.grid = W.grid.share(true);
   out.cultures = (W.cultures ?? []).map((c) => ({ ...c, lang: undefined, langSpec: c.lang?.spec?.() }));
   if (out.transport) out.transport = { ...out.transport, hours: undefined };
   return out;

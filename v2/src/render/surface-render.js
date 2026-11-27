@@ -1,26 +1,26 @@
 /**
  * Drawing the continuous surface and the unified hex grid, for any projection.
  *
- * A projection is `{width, height, mpp, centre, unproject(px, py) → vec|null, project(vec) → [x, y, visible]}` where vectors
- * are unit directions and `mpp` is metres per canvas pixel. The planet map (flat and globe) and the region page both use it.
+ * A projection is `{view, width, height, mpp, centre, project(vec) → [x, y, visible]}` where vectors are unit directions,
+ * `mpp` is metres per canvas pixel and `view` is the plain description of kernel/projection.js, from which pixels are taken
+ * back to the planet. The planet map (flat and globe) and the region page both use it.
  */
 import { addressOf, neighboursOf, latticeVec, cornersOf, formatAddress, levelForKm, spacingKm, MAX_LEVEL } from '../kernel/hexgrid.js';
 import { clamp, smoothstep, TAU } from '../kernel/math.js';
 import { surfaceOf } from '../surface/field.js';
-import { coverOf, COVER } from '../surface/cover.js';
-import { townAt } from '../surface/towns.js';
-import { townGround } from './town-paint.js';
+import { coverOf } from '../surface/cover.js';
+import { townAt, TOWN } from '../surface/towns.js';
+import { paintRows, paintTowns, shadeGround } from './ground-paint.js';
+import { groundPool } from './ground-pool.js';
 import { paintWays } from './way-paint.js';
-import { oceanColor, layerById, layerColors, rgb, ramp } from './layers.js';
-
-const COVER_RGB = COVER.map(([, c]) => rgb(c));
-const HEIGHT = ramp([[-8000, '#0b2447'], [-800, '#2b7ab5'], [0, '#bfe1b0'], [60, '#a8d08d'], [500, '#d6c58a'], [1500, '#b89564'], [3000, '#8f6f55'], [4800, '#eeeeee'], [8000, '#ffffff']]);
+import { layerById, layerColors } from './layers.js';
 
 /** Layers that are drawn from the continuous surface when the view is close enough. */
 export const DETAIL_LAYERS = new Set(['satellite', 'elevation', 'cover']);
 
 /**
- * Renders the ground of a view progressively (coarse first), a few milliseconds at a time so the page stays responsive.
+ * Renders the ground of a view progressively (coarse first). The ground is painted by the ground workers, or where there
+ * are none by the page a few milliseconds at a time; towns and light are laid on by the page, so it stays responsive.
  *
  * The picture never goes away while a better one is made: the last finished picture is kept and redrawn where its ground now
  * lies in the view (shifted and scaled), and the new one takes its place only when it is complete. Until then whichever of
@@ -31,108 +31,65 @@ export const DETAIL_LAYERS = new Set(['satellite', 'elevation', 'cover']);
 export class GroundRenderer {
   constructor(onFrame) {
     this.onFrame = onFrame;
-    this.key = null; this.timer = 0;
+    this.key = null; this.run = null;
     this.done = null; this.partial = null;
   }
 
   /** Stop and forget every picture. */
-  cancel() { clearTimeout(this.timer); this.key = null; this.done = null; this.partial = null; }
+  cancel() { this.#stop(); this.key = null; this.done = null; this.partial = null; }
+
+  #stop() {
+    if (!this.run) return;
+    this.run.cancelled = true;
+    this.run.release?.();
+    this.run = null;
+  }
 
   /** Ask for the view identified by `key`; does nothing if it is already drawn or being drawn. */
   request(key, W, proj, layerId, month, year = Infinity) {
     // a town placed or changed since is drawn again
     key = `${key}|${surfaceOf(W).townVersion}|${year}`;
     if (this.key === key) return;
-    clearTimeout(this.timer);
+    this.#stop();
     this.key = key;
     const tag = { W, layerId, month, flat: !!proj.kx };
     if (!same(this.done?.tag, tag)) this.done = null;
     if (!same(this.partial?.tag, tag)) this.partial = null;
-    const job = this.#job(W, proj, layerId, month, tag, year);
-    const run = () => {
-      const until = performance.now() + 24;
-      let step;
-      do step = job.next(); while (!step.done && !step.value && performance.now() < until);
-      if (step.value) this.onFrame();
-      if (!step.done) this.timer = setTimeout(run, 0);
-    };
-    this.timer = setTimeout(run, 0);
+    const run = (this.run = { cancelled: false, release: null });
+    this.#render(run, proj, tag, year).catch((e) => console.error('worldmaker: the ground could not be drawn', e));
   }
 
-  /** Yields false between rows and true each time a whole pass has been put on the canvas. */
-  *#job(W, proj, layerId, month, tag, year) {
-    const surface = surfaceOf(W), cover = coverOf(W), noise = surface.noise;
-    const base = layerColors(W, layerById('satellite'), month), tmp = {};
+  async #render(run, proj, tag, year) {
+    await pause(); // the frame that asked is shown first
+    if (run.cancelled) return;
+    const { W, layerId, month } = tag, surface = surfaceOf(W), cover = coverOf(W);
+    const base = { key: `satellite:${month}`, colors: layerColors(W, layerById('satellite'), month) };
     // a margin round the view, so that a short pan stays covered
     const mx = Math.round(proj.width * MARGIN), my = Math.round(proj.height * MARGIN);
     // the cover classes are those of the finest pass in every pass, so patches of vegetation do not move as it sharpens
     const level = levelForKm((Math.max(1, proj.mpp * 2) * 3) / 1000, W.grid.R), classed = level >= cover.base && layerId !== 'elevation';
-    const hexRad = spacingKm(level, W.grid.R) / W.grid.R;
+    const hexRad = spacingKm(level, W.grid.R) / W.grid.R, exag = clamp(1.4 + Math.log10(Math.max(1, proj.mpp)) * 1.3, 1.4, 5);
+    // a road in a town is a street on the town's own ground: the workers, which hold no towns, are told where they are
+    const cleared = [...surface.towns.values()].map((t) => ({ p: t.toVec(t.plan.core.x, t.plan.core.y), cos: Math.cos((t.plan.R * 0.9) / surface.Rm) }));
     for (const step of [9, 4, 2]) {
-      const w = Math.ceil((proj.width + 2 * mx) / step), h = Math.ceil((proj.height + 2 * my) / step), res = Math.max(1, proj.mpp * step);
-      const z = new Float32Array(w * h), kind = new Uint8Array(w * h), px = new Uint8ClampedArray(w * h * 4);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const p = proj.unproject((x + 0.5) * step - mx, (y + 0.5) * step - my), i = y * w + x, o = i * 4;
-          if (!p) { kind[i] = 255; continue; }
-          const s = surface.sample(p, res, tmp);
-          z[i] = s.water ? s.level : s.z; kind[i] = s.water;
-          let col;
-          if (s.water) {
-            const d = oceanColor(-Math.max(1, s.depth));
-            col = s.water === 1 ? d : [d[0] * 0.7 + 30, d[1] * 0.75 + 40, d[2] * 0.8 + 30];
-          } else if (layerId === 'elevation') col = HEIGHT(s.z);
-          else {
-            const st = surface.stencil(p), a = st.c[0] * 4, b = st.c[1] * 4, c = st.c[2] * 4, wa = st.w[0], wb = st.w[1], wc = st.w[2];
-            // sea cells must not tint the shore: take their land neighbours' colour
-            const land = (k, n) => (surface.wet && W.elev[st.c[k]] <= 0 ? n : k === 0 ? a : k === 1 ? b : c);
-            const best = W.elev[st.c[0]] > 0 ? a : W.elev[st.c[1]] > 0 ? b : W.elev[st.c[2]] > 0 ? c : -1;
-            if (best < 0) col = COVER_RGB[2].slice();
-            else {
-              const qa = land(0, best), qb = land(1, best), qc = land(2, best);
-              col = [base[qa] * wa + base[qb] * wb + base[qc] * wc, base[qa + 1] * wa + base[qb + 1] * wb + base[qc + 1] * wc, base[qa + 2] * wa + base[qb + 2] * wb + base[qc + 2] * wc];
-            }
-            if (classed) {
-              // the hex only says what grows there; a warped lookup keeps its edges from showing
-              const f = 0.9 / hexRad, wx = p[0] + hexRad * 0.55 * noise.noise(p[0] * f, p[1] * f, p[2] * f), wy = p[1] + hexRad * 0.55 * noise.noise(p[1] * f + 7, p[2] * f, p[0] * f), wz = p[2] + hexRad * 0.55 * noise.noise(p[2] * f + 19, p[0] * f, p[1] * f), l = Math.hypot(wx, wy, wz);
-              const cls = cover.classAt(level, [wx / l, wy / l, wz / l]), cc = COVER_RGB[cls];
-              const mix = layerId === 'cover' ? 1 : cls <= 1 ? 0.35 : 0.68;
-              col = [col[0] * (1 - mix) + cc[0] * mix, col[1] * (1 - mix) + cc[1] * mix, col[2] * (1 - mix) + cc[2] * mix];
-              const grain = 1 + noise.noise((p[0] * surface.Rm) / (res * 2.5), (p[1] * surface.Rm) / (res * 2.5), (p[2] * surface.Rm) / (res * 2.5)) * 0.07;
-              col[0] *= grain; col[1] *= grain; col[2] *= grain;
-            }
-          }
-          // what towns have built is part of the ground: streets, roofs, yards, quays and fields, at every zoom
-          if (surface.towns.size && s.water !== 1 && layerId === 'satellite') {
-            const built = townAt(surface, p, year);
-            if (built && (!s.water || built.kind !== 7)) {
-              const f = surface.Rm / Math.max(12, res * 1.5);
-              col = townGround(built, noise.noise(p[0] * f, p[1] * f, p[2] * f) * 1.6);
-              kind[i] = 0; z[i] = s.z;
-            }
-          }
-          px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 255;
-        }
-        yield false;
+      const w = Math.ceil((proj.width + 2 * mx) / step), h = Math.ceil((proj.height + 2 * my) / step);
+      const job = { view: proj.view, step, mx, my, w, h, res: Math.max(1, proj.mpp * step), layerId, level, classed, hexRad, cell: proj.mpp * step, exag, cleared };
+      const image = { px: new Uint8ClampedArray(w * h * 4), z: new Float32Array(w * h), water: new Uint8Array(w * h) };
+      const place = (band, y0) => { image.px.set(band.px, y0 * w * 4); image.z.set(band.z, y0 * w); image.water.set(band.water, y0 * w); };
+      if (!(await fromWorkers(run, W, job, base, place))) {
+        if (run.cancelled) return;
+        if (!(await inSlices(run, h, (y0, y1) => place(paintRows(surface, job, base.colors, y0, y1), y0)))) return;
       }
-      // hillshade from the heights just sampled, lit from the north-west
-      const cell = proj.mpp * step, exag = clamp(1.4 + Math.log10(Math.max(1, proj.mpp)) * 1.3, 1.4, 5);
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const i = y * w + x;
-          if (kind[i]) continue;
-          const xm = x > 0 && kind[i - 1] !== 255 ? i - 1 : i, xp = x < w - 1 && kind[i + 1] !== 255 ? i + 1 : i, ym = y > 0 && kind[i - w] !== 255 ? i - w : i, yp = y < h - 1 && kind[i + w] !== 255 ? i + w : i;
-          const gx = (z[xp] - z[xm]) / (2 * cell), gy = (z[yp] - z[ym]) / (2 * cell);
-          const sh = clamp(1 + (gx + gy) * 0.55 * exag, 0.55, 1.35), o = i * 4;
-          px[o] *= sh; px[o + 1] *= sh; px[o + 2] *= sh;
-        }
-      }
+      if (surface.towns.size && !(await inSlices(run, h, (y0, y1) => paintTowns(surface, job, base.colors, image, year, y0, y1)))) return;
+      shadeGround(job, image);
       const canvas = document.createElement('canvas');
       canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+      canvas.getContext('2d').putImageData(new ImageData(image.px, w, h), 0, 0);
       const frame = { canvas, step, tag, mx, my, width: proj.width, height: proj.height, centre: proj.centre, mpp: proj.mpp, kx: proj.kx, ky: proj.ky };
       if (step === 2) { this.done = frame; this.partial = null; } else this.partial = frame;
-      yield true;
+      this.onFrame();
+      await pause();
+      if (run.cancelled) return;
     }
   }
 
@@ -156,6 +113,29 @@ export class GroundRenderer {
 
 const MARGIN = 0.12;
 const same = (a, b) => !!a && a.W === b.W && a.layerId === b.layerId && a.month === b.month && a.flat === b.flat;
+const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Have the workers paint a pass. False if there are none, they failed, or the run was given up. */
+async function fromWorkers(run, W, job, base, place) {
+  const pool = groundPool();
+  if (!pool) return false;
+  const task = pool.paint(W, job, base, (band) => place(band, band.y0));
+  run.release = task.cancel;
+  const finished = await task.finished;
+  run.release = null;
+  return finished && !run.cancelled;
+}
+
+/** Do rows [0, h) a few milliseconds at a time, leaving the page free between; false if the run was given up. */
+async function inSlices(run, h, doRows) {
+  for (let y = 0; y < h;) {
+    const until = performance.now() + 24;
+    do { const next = Math.min(h, y + 2); doRows(y, next); y = next; } while (y < h && performance.now() < until);
+    if (y < h) await pause();
+    if (run.cancelled) return false;
+  }
+  return true;
+}
 
 /** The angular radius (cosine) of the view, for culling. */
 function viewCos(proj, W, margin = 0) {
@@ -203,30 +183,72 @@ export function drawLines(ctx, W, proj, kind, dpr, year = Infinity) {
 }
 
 /**
- * Trees, shrubs and boulders at true size, once a metre or so spans a pixel. Finding them is the costly part: pass a `cache`
- * object and set `still` false while the view moves, and the ones last found are drawn where they stand.
+ * Trees, shrubs and boulders at true size, once a metre or so spans a pixel. Finding them is the costly part: it is done
+ * once for a view that has come to rest, by the ground workers, and the ones last found are drawn where they stand until
+ * then.
  */
-export function drawObjects(ctx, W, proj, cache = {}, still = true) {
-  if (proj.mpp > 1.3) return 0;
-  const cover = coverOf(W), level = cover.objectLevel, k = 1 / proj.mpp;
-  let n = 0;
-  if (still || cache.W !== W) {
-    cache.W = W; cache.found = [];
-    if (still) eachVisibleHex(W, proj, level, 20000, (a) => {
-      const o = cover.objectIn(level, a, neighboursOf(a));
-      if (o) cache.found.push(o);
-    });
+export class ObjectLayer {
+  constructor(onFound) {
+    this.onFound = onFound;
+    this.W = null; this.key = null; this.run = null; this.found = [];
   }
-  for (const o of cache.found) {
-    const [x, y, vis] = proj.project(o.p);
-    if (!vis) continue;
-    const r = o.radius * k;
-    ctx.fillStyle = 'rgba(10,20,10,0.35)'; ctx.beginPath(); ctx.arc(x + r * 0.35, y + r * 0.35, r, 0, TAU); ctx.fill();
-    ctx.fillStyle = o.kind === 'rock' ? `rgb(${120 + o.shade * 40},${112 + o.shade * 38},${104 + o.shade * 34})` : o.kind === 'reed' ? `rgb(${120 + o.shade * 30},${135 + o.shade * 30},80)` : o.kind === 'shrub' ? `rgb(${80 + o.shade * 40},${110 + o.shade * 35},55)` : `rgb(${30 + o.shade * 35},${75 + o.shade * 45},${35 + o.shade * 20})`;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-    n++;
+
+  #stop() {
+    if (!this.run) return;
+    this.run.cancelled = true;
+    this.run.release?.();
+    this.run = null;
   }
-  return n;
+
+  /** Draw the objects of a view; `still` says the view has come to rest. Returns how many were drawn. */
+  draw(ctx, W, proj, still = true) {
+    if (this.W !== W) { this.#stop(); this.W = W; this.key = null; this.found = []; }
+    if (proj.mpp > 1.3) { this.#stop(); this.key = null; return 0; }
+    const key = `${JSON.stringify(proj.view)}|${surfaceOf(W).townVersion}`;
+    if (still && key !== this.key) {
+      this.#stop();
+      this.key = key;
+      const run = (this.run = { cancelled: false, release: null });
+      this.#find(run, W, proj).catch((e) => console.error('worldmaker: the ground objects could not be found', e));
+    }
+    const k = 1 / proj.mpp;
+    let n = 0;
+    for (const o of this.found) {
+      const [x, y, vis] = proj.project(o.p);
+      if (!vis) continue;
+      const r = o.radius * k;
+      ctx.fillStyle = 'rgba(10,20,10,0.35)'; ctx.beginPath(); ctx.arc(x + r * 0.35, y + r * 0.35, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = o.kind === 'rock' ? `rgb(${120 + o.shade * 40},${112 + o.shade * 38},${104 + o.shade * 34})` : o.kind === 'reed' ? `rgb(${120 + o.shade * 30},${135 + o.shade * 30},80)` : o.kind === 'shrub' ? `rgb(${80 + o.shade * 40},${110 + o.shade * 35},55)` : `rgb(${30 + o.shade * 35},${75 + o.shade * 45},${35 + o.shade * 20})`;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      n++;
+    }
+    return n;
+  }
+
+  async #find(run, W, proj) {
+    await pause(); // the frame that asked is shown first
+    if (run.cancelled) return;
+    const surface = surfaceOf(W), cover = coverOf(W), level = cover.objectLevel, list = [];
+    eachVisibleHex(W, proj, level, 20000, (a) => list.push(a.face, a.i, a.j));
+    const hexes = Int32Array.from(list), pool = groundPool();
+    let found = null;
+    if (pool) {
+      const parts = [], task = pool.find(W, level, hexes, (list, part) => { parts[part] = list; });
+      run.release = task.cancel;
+      if (await task.finished) found = parts.flat();
+      run.release = null;
+    }
+    if (!found && !run.cancelled) {
+      const here = [];
+      if (!(await inSlices(run, hexes.length / 3, (a, b) => here.push(...cover.objectsOn(level, hexes, a * 3, b * 3))))) return;
+      found = here;
+    }
+    if (run.cancelled) return;
+    // the workers hold no towns: nothing wild stands on a town's streets, roofs, yards or fields
+    this.found = surface.towns.size ? found.filter((o) => { const built = townAt(surface, o.p); return !built || built.kind === TOWN.PARK; }) : found;
+    this.run = null;
+    this.onFound();
+  }
 }
 
 /** The finest level whose hexes are at least `px` pixels apart in this view. */
@@ -305,5 +327,3 @@ export function drawScaleBar(ctx, proj, dpr, extra = '') {
   ctx.fillStyle = '#fff'; ctx.fillText(text, x + len, y - 5 * dpr);
   ctx.restore();
 }
-
-export { smoothstep };

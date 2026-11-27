@@ -2,7 +2,7 @@
  * Surface map layers. Each layer turns a simulated world into one RGBA colour per cell, plus a legend. `smooth` layers are
  * blended between cells (continuous fields); the rest are categorical and read with a warped nearest-cell lookup.
  */
-import { clamp, lerp } from '../kernel/math.js';
+import { clamp } from '../kernel/math.js';
 import { BIOMES, KOPPEN, SOILS, ROCKS, HOLDRIDGE_REGIONS, HOLDRIDGE_PROVINCES, PIGMENTS, BIOME } from '../data/earth.js';
 import { HAZARDS } from '../world/hazards.js';
 import { coverOf, COVER } from '../surface/cover.js';
@@ -208,5 +208,3 @@ export function layerColors(W, layer, month) {
   if (!per.has(key)) per.set(key, layer.colors(W, layer.monthly ? month : -1));
   return per.get(key);
 }
-
-export { lerp };

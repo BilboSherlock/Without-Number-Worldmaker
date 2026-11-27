@@ -1,7 +1,7 @@
 /** The Sector view: the hex map with its market layers, the system inspector, and the rail's economy, vault and generation controls. */
 import { h, $, clear, bus, kv, toast, download, status, debounce, append } from '../app/core.js';
-import { app, setSector, newSector, selectSystem, selectWorld, setView, simulateWorld, currentSystem, worldOf } from '../app/state.js';
-import { SectorMap, SECTOR_MODES, mapKey, ATMO_COLOR } from '../render/sector-map.js';
+import { app, setSector, newSector, selectSystem, selectWorld, setView, simulateWorld, currentSystem } from '../app/state.js';
+import { SectorMap, SECTOR_MODES, mapKey } from '../render/sector-map.js';
 import { marketBlock, dateOf, cr } from './market-blocks.js';
 import { profileLabels, tagByName, rollWorld, techLabel } from '../data/swn.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
@@ -216,5 +216,3 @@ function exportEconomy() {
   for (const w of E.worlds) lines.push(`| ${w.name} | ${w.cls} | ${w.tags.join(', ')} | ${w.fricNow ?? w.fric} | ${w.quota} | ${w.currency.name} (${w.currency.backing}) |`);
   download(`${app.sector.name.replace(/\W+/g, '_')}-trade.md`, lines.join('\n'), 'text/markdown');
 }
-
-export { worldOf, ATMO_COLOR };

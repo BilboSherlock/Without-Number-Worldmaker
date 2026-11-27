@@ -2,11 +2,11 @@
  * The settlement map: ground, fields, blocks, streets, buildings, walls and labels drawn from a town plan, in metres, with pan,
  * zoom, a timeline (only what was built by the chosen year is drawn) and hit-testing for the inspector.
  */
-import { clamp, TAU, lerp } from '../kernel/math.js';
+import { clamp, TAU } from '../kernel/math.js';
 import { rgb } from './layers.js';
 import { oceanColor } from './layers.js';
 import { BIOMES } from '../data/earth.js';
-import { tangentFrame, addressOf, formatAddress, levelForKm } from '../kernel/hexgrid.js';
+import { tangentFrame, addressOf, formatAddress } from '../kernel/hexgrid.js';
 import { surfaceOf } from '../surface/field.js';
 import { townVector } from '../surface/siting.js';
 import { drawHexGrid, hexLevelFor } from './surface-render.js';
@@ -178,5 +178,3 @@ export class SettlementMap {
     return hitPlan(p, w.x, w.y, this.cam.k, this.year ?? Infinity);
   }
 }
-
-export { lerp, levelForKm };

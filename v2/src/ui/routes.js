@@ -52,7 +52,7 @@ function run() {
   const cut = way ? [] : graph.inTheWay(from, to, { year });
   // where the road is cut, the way across country is one that does not use it
   const across = !way && from.town !== undefined && to.town !== undefined ? planRoute(W, W.params, W.cities[from.town].cell, W.cities[to.town].cell, cut.length ? 'country' : 'any') : null;
-  map.route = way?.points ?? across?.path.map((c) => [W.grid.x[c], W.grid.y[c], W.grid.z[c]]) ?? null;
+  map.route = way?.points ?? across?.path.map((c) => surfaceOf(W).cellPoint(c)) ?? null;
   map.invalidate();
   const why = cut.length ? h('div', { class: 'down' }, `The road is cut: ${cut.slice(0, 3).map(describeDamage).join('; ')}.`) : null;
   if (way) clear(out, title, h('div', `${distance(way.metres)} · ${duration(way.hours, way.days)}${describeCrossings(way.crossings) ? ` · ${describeCrossings(way.crossings)}` : ''}`), way.detour.length ? h('div', { class: 'down' }, `Going round: ${way.detour.slice(0, 3).map(describeDamage).join('; ')}${way.detour.length > 3 ? ` and ${way.detour.length - 3} more` : ''}.`) : null, legList(way.legs));

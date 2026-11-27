@@ -5,9 +5,9 @@ import { generateWorld } from '../world/pipeline.js';
 
 let seq = 0;
 
-/** Restore what packWorld removed: the grid and the languages. */
+/** Restore what packWorld made plain data: the grid and the languages. */
 export function unpackWorld(W) {
-  W.grid = new HexSphereGrid(W.gridSpec.level, W.gridSpec.radius);
+  W.grid = HexSphereGrid.restore(W.grid);
   for (const c of W.cultures ?? []) if (c.langSpec) c.lang = Language.fromSpec(c.langSpec);
   return W;
 }

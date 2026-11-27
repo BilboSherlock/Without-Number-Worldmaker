@@ -16,6 +16,8 @@ import { llToVec } from '../kernel/hexgrid.js';
 import { MinHeap } from '../kernel/heap.js';
 import { RURAL, WAYS, pace, daysFactor } from './standards.js';
 import { roadDamage } from './damage.js';
+import { chord3, norm3, mixDir } from '../kernel/math.js';
+import { nearestOnSegment } from '../settlement/geom.js';
 
 /** The way of travelling over each class of way: 0 a town street, 1 track, 2 road, 3 railway, 4 maglev. */
 const MODE = ['street', 'track', 'road', 'railway', 'maglev'];
@@ -25,14 +27,11 @@ const CLIMB = 600;
 /** How near a cut or an end of a road two distances are taken to be the same place, metres. */
 const SAME = 0.5;
 
-const chord = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
-const mix = (a, b, t) => unit([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
 
 /** The metres travelled to each station of a stored road. */
 function runOf(road, Rm) {
   const n = road.points.length / 3, run = new Float64Array(n);
-  for (let i = 1; i < n; i++) run[i] = run[i - 1] + chord(pointOf(road, i - 1), pointOf(road, i)) * Rm;
+  for (let i = 1; i < n; i++) run[i] = run[i - 1] + chord3(pointOf(road, i - 1), pointOf(road, i)) * Rm;
   return run;
 }
 
@@ -43,7 +42,7 @@ function stretch(road, run, s, t) {
     let i = 0, hi = n - 1;
     while (i + 1 < hi) { const m = (i + hi) >> 1; if (run[m] <= d) i = m; else hi = m; }
     const j = Math.min(n - 1, i + 1), k = run[j] > run[i] ? Math.min(1, Math.max(0, (d - run[i]) / (run[j] - run[i]))) : 0;
-    pts.push(k <= 0 ? pointOf(road, i) : k >= 1 ? pointOf(road, j) : mix(pointOf(road, i), pointOf(road, j), k));
+    pts.push(k <= 0 ? pointOf(road, i) : k >= 1 ? pointOf(road, j) : mixDir(pointOf(road, i), pointOf(road, j), k));
     z.push(road.z ? road.z[i] + (road.z[j] - road.z[i]) * k : 0);
   };
   put(s);
@@ -84,9 +83,8 @@ function timed(edge, tech, mode, z) {
 function along(pts, x, y) {
   let best = Infinity, at = 0, run = 0;
   for (let i = 1; i < pts.length; i++) {
-    const [ax, ay] = pts[i - 1], dx = pts[i][0] - ax, dy = pts[i][1] - ay, len = Math.hypot(dx, dy), t = len ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (len * len))) : 0;
-    const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
-    if (d < best) { best = d; at = run + len * t; }
+    const a = pts[i - 1], b = pts[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]), foot = nearestOnSegment(x, y, a, b);
+    if (foot.d < best) { best = foot.d; at = run + len * foot.t; }
     run += len;
   }
   return at;
@@ -238,7 +236,7 @@ export class WayGraph {
       let door = null, dd = Infinity;
       for (const [name, i] of keys) {
         if (!name.startsWith(`t:${id}:`)) continue;
-        const gapTo = chord(where[i], stop);
+        const gapTo = chord3(where[i], stop);
         if (gapTo < dd) { dd = gapTo; door = i; }
       }
       if (door === null) continue;
@@ -286,8 +284,8 @@ export class WayGraph {
     if (!best) return null;
     const e = this.edges[best.edge];
     let total = 0;
-    for (let k = 1; k < e.pts.length; k++) total += chord(e.pts[k - 1], e.pts[k]) * this.Rm;
-    return { edge: best.edge, at: total ? best.run / total : 0, p: unit(best.foot), from: p, off: bd * this.Rm };
+    for (let k = 1; k < e.pts.length; k++) total += chord3(e.pts[k - 1], e.pts[k]) * this.Rm;
+    return { edge: best.edge, at: total ? best.run / total : 0, p: norm3(best.foot), from: p, off: bd * this.Rm };
   }
 
   /** Where a journey starts or ends: `{town: id}` or `{point: unit vector}`. */
@@ -375,17 +373,17 @@ export class WayGraph {
   #assemble(A, B, pieces, elapsed) {
     const points = [], legs = [], crossings = { bridge: 0, ford: 0, ferry: 0 };
     let metres = 0, hours = (A.off ?? 0) / 1000 / pace('offroad', 0) + (B.off ?? 0) / 1000 / pace('offroad', 0);
-    const put = (p) => { const last = points.at(-1); if (!last || chord(last, p) * this.Rm > 0.01) points.push(p); };
+    const put = (p) => { const last = points.at(-1); if (!last || chord3(last, p) * this.Rm > 0.01) points.push(p); };
     const walked = (X) => { if (X.off > 1) metres += X.off; };
-    if (A.from) { if (A.off > 1) put(unit(A.from)); walked(A); }
+    if (A.from) { if (A.off > 1) put(norm3(A.from)); walked(A); }
     for (const [i, u, v] of pieces) {
       const e = this.edges[i], run = [0];
-      for (let k = 1; k < e.pts.length; k++) run.push(run[k - 1] + chord(e.pts[k - 1], e.pts[k]) * this.Rm);
+      for (let k = 1; k < e.pts.length; k++) run.push(run[k - 1] + chord3(e.pts[k - 1], e.pts[k]) * this.Rm);
       const total = run.at(-1), s = Math.min(u, v) * total, t = Math.max(u, v) * total, part = [];
       const at = (d) => {
         let k = 1;
         while (k < run.length - 1 && run[k] < d) k++;
-        return mix(e.pts[k - 1], e.pts[k], run[k] > run[k - 1] ? (d - run[k - 1]) / (run[k] - run[k - 1]) : 0);
+        return mixDir(e.pts[k - 1], e.pts[k], run[k] > run[k - 1] ? (d - run[k - 1]) / (run[k] - run[k - 1]) : 0);
       };
       part.push(u <= 0 || u >= 1 ? e.pts[u <= 0 ? 0 : e.pts.length - 1] : at(s));
       if (u > v) part[0] = u >= 1 ? e.pts.at(-1) : at(t);
@@ -401,7 +399,7 @@ export class WayGraph {
       if (leg && leg.name === e.name && leg.town === e.town) leg.metres += length;
       else if (length > 0.5) legs.push({ name: e.name, metres: length, town: e.town });
     }
-    if (B.from) { if (B.off > 1) put(unit(B.from)); walked(B); }
+    if (B.from) { if (B.off > 1) put(norm3(B.from)); walked(B); }
     if (!points.length) return null;
     if (points.length === 1) points.push(points[0]);
     // `hours` are those under way; `days` count the nights too

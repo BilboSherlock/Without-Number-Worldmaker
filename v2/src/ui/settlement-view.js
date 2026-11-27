@@ -5,10 +5,10 @@
  */
 import { h, $, clear, bus, kv, bar, sparkline, toast, copyText, download, status } from '../app/core.js';
 import { app, setView, simulated, currentWorld, worldOf, selectWorld, simulateWorld } from '../app/state.js';
-import { generateSettlement, toYaml, toMarkdown, PROFILES, CLASSES, TABLES as D, scaleOf } from '../settlement/generate.js';
+import { generateSettlement, toYaml, toMarkdown, PROFILES, CLASSES, TABLES as D } from '../settlement/generate.js';
 import { generatePlan, popAt } from '../settlement/plan.js';
 import { SettlementMap, FILLS, districtColor } from '../render/settlement-map.js';
-import { parseFrontmatter, asList, baseOf } from '../sector/vault.js';
+import { asList, baseOf } from '../sector/vault.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
 import { TRADE_TYPES } from '../data/trade.js';
 import { regionPage } from './region-view.js';
@@ -365,5 +365,3 @@ function data(e, S) {
     h('h2', 'Checks'), S.checks.length ? S.checks.map((c) => h('div', { class: `note ${c.level === 'warning' ? 'warn' : ''}` }, c.text)) : h('p', 'No warnings.'),
     h('h2', 'YAML'), h('pre', { class: 'mono small', style: { overflow: 'auto', background: 'var(--bg-3)', padding: '10px', borderRadius: '6px' } }, toYaml(S, true))));
 }
-
-export { scaleOf, parseFrontmatter };

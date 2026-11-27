@@ -11,6 +11,7 @@ import { surfaceOf } from '../src/surface/field.js';
 import { townVector } from '../src/surface/siting.js';
 import { roadRoute } from '../src/network/query.js';
 import { tangentFrame } from '../src/kernel/hexgrid.js';
+import { WATER } from '../src/surface/field.js';
 import { generateSettlement } from '../src/settlement/generate.js';
 import { generatePlan } from '../src/settlement/plan.js';
 
@@ -68,7 +69,8 @@ test('no road is in water except on a bridge, ford or ferry', async () => {
   let wet = 0, bad = 0;
   for (const edge of W.network.roads) {
     for (const [v, along] of walk(edge, S.Rm, 100)) {
-      if (!S.sample(v, 8, tmp).water) continue;
+      const s = S.sample(v, 8, tmp);
+      if (!s.water || (s.water === WATER.STREAM && s.flowWidth < 7)) continue; // a narrow stream runs under in a culvert
       wet++;
       if (!edge.structures.some((q) => along >= q.from - 60 && along <= q.to + 60)) bad++;
     }

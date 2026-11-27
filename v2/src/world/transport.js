@@ -10,11 +10,12 @@
 import { measureTrade } from './commerce.js';
 import { pace, daysFactor } from '../ways/standards.js';
 import { MinHeap } from '../kernel/heap.js';
-import { clamp, smoothstep } from '../kernel/math.js';
+import { clamp } from '../kernel/math.js';
 import { BIOME } from '../data/earth.js';
 import { buildRoads } from '../network/roads.js';
 import { riverWidth, navigableWidth } from '../network/geometry.js';
 import { surfaceOf } from '../surface/field.js';
+import { cheapest } from './connections.js';
 
 export const ROAD_CLASSES = ['none', 'track', 'road', 'railway', 'maglev'];
 /** The hours that pass over a kilometre by one way of travelling, nights and halts included. */
@@ -94,21 +95,6 @@ function terrainDifficulty(W, P) {
 /** Following a road already chosen costs this share of building anew. */
 const SHARED = 0.5;
 
-/** Cheapest way over the graph of links from one town to all others: costs, and the link by which each is reached. */
-function overLinks(next, start) {
-  const dist = new Float64Array(next.length).fill(Infinity), via = new Array(next.length), heap = new MinHeap(64);
-  dist[start] = 0; heap.push(0, start);
-  while (heap.length) {
-    const u = heap.pop();
-    if (heap.lastKey > dist[u]) continue;
-    for (const { to, link } of next[u]) {
-      const d = dist[u] + link.effort;
-      if (d < dist[to]) { dist[to] = d; via[to] = { from: u, link }; heap.push(d, to); }
-    }
-  }
-  return { dist, via };
-}
-
 /**
  * The roads history built (connections.js), traced over the terrain in the order they were built, so a later road follows
  * an earlier one where it can. A road the ground does not allow is left out. Today's demand is then sent along the cheapest
@@ -131,11 +117,11 @@ function traceLinks(g, W, cities, landCost) {
     const link = { a: way.a, b: way.b, path: r.path, km: d, built: way.built, effort: Math.max(1, along(r.path, landCost)), traffic: 0 };
     for (let k = 1; k < r.path.length; k++) shared.add(key(r.path[k - 1], r.path[k]));
     links.push(link);
-    next[i].push({ to: j, link }); next[j].push({ to: i, link });
+    next[i].push({ to: j, link, cost: link.effort }); next[j].push({ to: i, link, cost: link.effort });
   }
   const own = cities.map(() => 0), through = cities.map(() => 0);
   for (let i = 0; i < cities.length; i++) {
-    const { via } = overLinks(next, i);
+    const { via } = cheapest(next, i);
     for (let j = i + 1; j < cities.length; j++) {
       const load = (cities[i].total * cities[j].total) / (g.gc(cities[i].cell, cities[j].cell) ** 2 + 2500);
       for (let x = j; via[x]; x = via[x].from) { via[x].link.traffic += load; if (via[x].from !== i) through[via[x].from] += load; }
@@ -303,5 +289,3 @@ export function planRoute(W, P, fromCell, toCell, mode = 'any', rng) {
   const wild = r.path.reduce((s, c) => s + (T?.roadClass?.[c] ? 0.25 : 1) * (1 - Math.min(1, W.habitability[c] * 1.5) * 0.5), 0) / r.path.length;
   return { path: r.path, hours: r.cost, days, km: Math.round(km), encounterChancePerDay: clamp(0.12 + 0.28 * wild, 0.05, 0.5), expectedEncounters: +(days * (0.12 + 0.28 * wild)).toFixed(1) };
 }
-
-export { smoothstep };

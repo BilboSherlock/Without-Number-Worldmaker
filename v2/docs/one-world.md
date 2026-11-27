@@ -91,17 +91,26 @@ What it costs: sampling a view takes about two to four times as long, and a worl
 
 Limits:
 
-- Streams below the river threshold have valleys but no water.
-- Coasts come from the same rule and have no beaches, deltas or cliffs of their own.
+- Coasts come from the same rule and have no beaches or cliffs of their own.
 - Erosion is not simulated at this scale: rock, climate and ice do not yet change the shape of valleys.
+
+## Step 8, built: water and landforms on the fine ground
+
+One layer of water courses (`surface/water.js`) replaces the rivers alone: every hex of the simulation carrying enough water starts a stream or river, built when the ground near it is first asked about. A course with little fall winds and has a floodplain; valley sides spread with the depth of the valley; a great, slow river splits across a delta; brooks are the finest lines of the grown drainage. Over it, `surface/landforms.js` adds volcanic cones and dune fields. The surface composes these in one order, ground, then landforms, then water, then what people have built, and every reader (maps, inspector, roads, cover, town plans) asks the same surface.
+
+## Step 9, built: the ground drawn off the page
+
+The ground painter is a pure module (`render/ground-paint.js`) that up to four workers run, each holding a copy of only what the ground is made from. The same workers find trees, shrubs and boulders. Map projections are plain data (`kernel/projection.js`) so a view can be sent to them. A test holds a worker's picture identical to the page's.
+
+Measured on one 16-core machine with a 430 × 570 map: a view is sharp in about 0.2 s with no stall of the page. Before, a still view close in stalled it for about 3 s on each redraw, and so did a town with farmland (its fields are now baked once into one picture).
 
 ## Not yet one
 
 - **The outer city** beyond the central quarter is ground colour only: no streets or buildings. It needs the planner to work in tiles over the whole extent.
 - **Street plans are built when first seen.** The history knows a town's size and connections, not its streets.
 - **Planet roads and rivers are drawn by the surface, streets by the town.** The geometry is shared; the drawing is not.
+- **Pictures of the ground are not kept.** Each view that comes to rest is painted afresh; a tile cache would make panning and returning instant.
 - **Time.** Towns, roads and sea routes have dates. Borders, ruins and the land do not.
-- **The ground painter works per pixel in the page.** It should move to a worker with a tile cache, which is also what full smoothness needs.
 
 ## What the vault constrains
 
@@ -133,7 +142,7 @@ Checked against the 23 worlds in the linked vault and the code that reads them.
 
 1. **Close what the loop leaves open.** Town industries feeding the sector market; river cargo as traffic; borders on the timeline.
 2. **Whole cities.** Plan the full extent in tiles, built as they come into view, with the same results in any order.
-3. **Water on the fine ground:** streams, floodplains and deltas; valley shape by rock, rainfall and ice.
+3. **Shape of the land:** valleys by rock, rainfall and ice; beaches and sea cliffs; mountain courses that turn within a hex.
 4. **Regions** as areas, from the vault's count, each with its capital, land and economy.
-5. **Tiles in a worker** for all ground drawing.
+5. **A tile cache** for the ground.
 6. **The rest of the vault**: the tags that do nothing, seagoing and flying cities.

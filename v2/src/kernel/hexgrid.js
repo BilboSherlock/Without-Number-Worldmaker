@@ -11,13 +11,12 @@
  * objects are continuous (see ../surface/) and are never snapped to it.
  */
 import { MinHeap } from './heap.js';
-import { clamp, DEG, TAU } from './math.js';
+import { clamp, DEG, TAU, norm3 } from './math.js';
 
 export const MAX_LEVEL = 24;
 
 /* ---------- the icosahedron ---------- */
 
-const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
 const crossv = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dotv = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
@@ -48,7 +47,7 @@ export const FACE_CENTRE = new Float64Array(60);
 export const FACE_INV = new Float64Array(180);
 FACES.forEach((face, f) => {
   const [a, b, c] = face.map((v) => VERTICES[v]);
-  const m = norm([a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]]);
+  const m = norm3([a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]]);
   FACE_CENTRE.set(m, f * 3);
   const det = dotv(a, crossv(b, c));
   const rows = [crossv(b, c), crossv(c, a), crossv(a, b)];
@@ -107,7 +106,7 @@ export function addressOf(level, x, y, z) {
 /** Direction of a (possibly fractional) lattice position on a face. */
 export function latticeVec(level, face, i, j) {
   const n = 2 ** level, [va, vb, vc] = FACES[face], A = VERTICES[va], B = VERTICES[vb], C = VERTICES[vc], k = n - i - j;
-  return norm([A[0] * k + B[0] * i + C[0] * j, A[1] * k + B[1] * i + C[1] * j, A[2] * k + B[2] * i + C[2] * j]);
+  return norm3([A[0] * k + B[0] * i + C[0] * j, A[1] * k + B[1] * i + C[1] * j, A[2] * k + B[2] * i + C[2] * j]);
 }
 
 export const addressVec = (a) => latticeVec(a.level, a.face, a.i, a.j);
@@ -155,7 +154,7 @@ export function neighboursOf(a) {
 export function cornersOf(a) {
   const c = addressVec(a), ring = neighboursOf(a).map(addressVec), m = ring.length;
   const ordered = orderRing(c, ring);
-  return ordered.map((p, k) => { const q = ordered[(k + 1) % m]; return norm([c[0] + p[0] + q[0], c[1] + p[1] + q[1], c[2] + p[2] + q[2]]); });
+  return ordered.map((p, k) => { const q = ordered[(k + 1) % m]; return norm3([c[0] + p[0] + q[0], c[1] + p[1] + q[1], c[2] + p[2] + q[2]]); });
 }
 
 function orderRing(c, ring) {
@@ -312,6 +311,19 @@ export class HexSphereGrid {
     }
     this.totalArea = total;
   }
+
+  /**
+   * The grid as plain data, for copying to a worker, which is far cheaper than building it again.
+   * @param {boolean} [links] also the distance and direction to each neighbour, which only the simulation uses
+   */
+  share(links = false) {
+    const out = { ...this };
+    if (!links) { delete out.nd; delete out.ne; delete out.nn; }
+    return out;
+  }
+
+  /** A grid from what `share` gave. */
+  static restore(data) { return Object.assign(Object.create(HexSphereGrid.prototype), data); }
 
   /** Cell containing the direction (x, y, z). */
   cellAt(x, y, z) {

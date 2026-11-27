@@ -41,7 +41,7 @@ function onCoast(S, W, town, centre) {
 
 /** A spot on a river bank near where the river passes through the town's hex. */
 function onRiver(S, town) {
-  const node = S.riverNode(town.cell), frame = tangentFrame(node), width = S.riverWidth(town.cell), tmp = {};
+  const node = S.cellPoint(town.cell), frame = tangentFrame(node), width = S.riverWidth(town.cell), tmp = {};
   for (const gap of [140, 260, 450, 800]) {
     for (let k = 0; k < 12; k++) {
       const a = (k / 12) * Math.PI * 2, r = width / 2 + gap;

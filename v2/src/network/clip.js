@@ -3,11 +3,11 @@
  * at the town, on which the stored great-circle pieces are straight lines, so what the planner receives is the planet's road
  * exactly, not a likeness of it.
  */
-import { tangentFrame, llToVec } from '../kernel/hexgrid.js';
+import { tangentFrame } from '../kernel/hexgrid.js';
 import { pointOf } from './geometry.js';
+import { chord3 } from '../kernel/math.js';
+import { townVector } from '../surface/siting.js';
 
-const townVec = (W, town) => (Number.isFinite(town.lat) ? llToVec(town.lat, town.lon) : [W.grid.x[town.cell], W.grid.y[town.cell], W.grid.z[town.cell]]);
-const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 
 /** The name of the nearest town reached from a road node without passing back through this one. */
 function destination(W, from, townId, avoidEdge) {
@@ -45,7 +45,7 @@ function clipSegment(p, q, x0, y0, x1, y1) {
 export function clipRoads(W, town, width, height) {
   const net = W.network;
   if (!net?.roads?.length) return [];
-  const Rm = W.grid.R * 1000, c = townVec(W, town), { east, north } = tangentFrame(c);
+  const Rm = W.grid.R * 1000, c = townVector(W, town), { east, north } = tangentFrame(c);
   const reach = Math.cos(Math.min(1, (Math.hypot(width, height) + 20000) / Rm));
   const plan = (v) => {
     const d = v[0] * c[0] + v[1] * c[1] + v[2] * c[2];
@@ -58,13 +58,13 @@ export function clipRoads(W, town, width, height) {
     const flush = () => {
       if (piece && piece.length > 1) {
         // name the road for where it leads: onward from whichever end of the edge is farther from this town
-        const end = dist(net.roadNodes[edge.a].p, c) > dist(net.roadNodes[edge.b].p, c) ? edge.a : edge.b;
+        const end = chord3(net.roadNodes[edge.a].p, c) > chord3(net.roadNodes[edge.b].p, c) ? edge.a : edge.b;
         out.push({ pts: piece, cls: edge.cls, end, edge, link: { road: index, from: opened, to: closed } });
       }
       piece = null;
     };
     for (let i = 0; i + 1 < n; i++) {
-      const a = pointOf(edge, i), b = pointOf(edge, i + 1), len = dist(a, b) * Rm, from = run;
+      const a = pointOf(edge, i), b = pointOf(edge, i + 1), len = chord3(a, b) * Rm, from = run;
       run += len;
       if (a[0] * c[0] + a[1] * c[1] + a[2] * c[2] < reach && b[0] * c[0] + b[1] * c[1] + b[2] * c[2] < reach) { flush(); continue; }
       const p = plan(a), q = plan(b), inside = clipSegment(p, q, 1, 1, width - 1, height - 1);
@@ -101,7 +101,7 @@ export function clipRoads(W, town, width, height) {
 export function railHeadingAt(W, town) {
   const net = W?.network;
   if (!net?.roads?.length || !town) return null;
-  const c = townVec(W, town), { east, north } = tangentFrame(c);
+  const c = townVector(W, town), { east, north } = tangentFrame(c);
   for (const edge of net.roads) {
     if (edge.cls < 3) continue;
     const atA = net.roadNodes[edge.a].city === town.id, atB = net.roadNodes[edge.b].city === town.id;

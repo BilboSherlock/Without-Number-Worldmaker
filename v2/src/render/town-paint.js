@@ -119,6 +119,31 @@ export function bakeCanvas(plan) {
   return cv;
 }
 
+const fieldImages = new WeakMap();
+/**
+ * The fields of a plan as one picture over its frame, made once: filling a town's farmland hex by hex on every redraw
+ * takes seconds.
+ */
+function fieldImage(plan) {
+  let cv = fieldImages.get(plan);
+  if (cv) return cv;
+  cv = bakeCanvas(plan);
+  const most = 4096 / Math.max(cv.width, cv.height);
+  if (most < 1) { cv.width = Math.round(cv.width * most); cv.height = Math.round(cv.height * most); }
+  const { parcel, seeds } = plan.parcels, g = cv.getContext('2d'), img = g.createImageData(cv.width, cv.height), d = img.data;
+  for (let y = 0, o = 0; y < cv.height; y++) {
+    for (let x = 0; x < cv.width; x++, o += 4) {
+      const c = plan.grid.at(((x + 0.5) * plan.width) / cv.width, ((y + 0.5) * plan.height) / cv.height);
+      const col = c >= 0 && parcel[c] >= 0 ? FIELD_GROUND[seeds[parcel[c]].crop] : null;
+      if (!col) continue;
+      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 140;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  fieldImages.set(plan, cv);
+  return cv;
+}
+
 /** Add a raster hex's outline to the current path. */
 function hexOutline(ctx, grid, c) {
   const pts = grid.corners(c);
@@ -148,14 +173,7 @@ function blockColor(S, fill, b) {
 export function paintPlan(ctx, plan, S, o) {
   const { k, dpr = 1, fill = 'district', year = Infinity, selected = null } = o;
   const L = o.layers ?? new Set(ALL_LAYERS);
-  if (L.has('fields') && plan.parcels) {
-    const { parcel, seeds } = plan.parcels;
-    for (let crop = 0; crop < FIELD_GROUND.length; crop++) {
-      ctx.fillStyle = `rgba(${FIELD_GROUND[crop]},.55)`; ctx.beginPath();
-      for (let i = 0; i < parcel.length; i++) if (parcel[i] >= 0 && seeds[parcel[i]].crop === crop) hexOutline(ctx, plan.grid, i);
-      ctx.fill();
-    }
-  }
+  if (L.has('fields') && plan.parcels) { ctx.imageSmoothingEnabled = true; ctx.drawImage(fieldImage(plan), 0, 0, plan.width, plan.height); }
   if (fill !== 'none') {
     ctx.globalAlpha = k * plan.cs > 6 ? 0.42 : 0.62;
     const colors = new Map();

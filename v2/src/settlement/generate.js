@@ -10,7 +10,7 @@ import { planetIndustries } from './industry.js';
 import { touches, harmOf } from '../world/events.js';
 import { Rng } from '../kernel/rng.js';
 import { Language } from '../kernel/lang.js';
-import { clamp, lerp, roman } from '../kernel/math.js';
+import { clamp, lerp } from '../kernel/math.js';
 import * as D from '../data/settlement.data.js';
 import { byKey, TAGS, ATMOSPHERE } from '../data/swn.js';
 import { WWN } from '../world/wwn.js';
@@ -506,5 +506,3 @@ export function toMarkdown(S) {
   for (const e of S.events ?? []) L.push(`- ${e.year}: ${e.name}`);
   return L.join('\n');
 }
-
-export { roman };

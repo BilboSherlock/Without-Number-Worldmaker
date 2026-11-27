@@ -1,8 +1,8 @@
 /** Reusable market panels: a world's trade profile, d10 table, desk and news, shared by the sector, surface and markets views. */
-import { h, sparkline, kv, toast, append } from '../app/core.js';
+import { h, sparkline, kv, append } from '../app/core.js';
 import { app } from '../app/state.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
-import { GOODS, TRADE_CLASSES } from '../data/trade.js';
+import { GOODS } from '../data/trade.js';
 import { Rng } from '../kernel/rng.js';
 
 export const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -52,5 +52,3 @@ export function desk(worldId) {
   };
   return h('div', h('div', { class: 'row tight' }, select, tons, h('button', { class: 'btn sm primary', onclick: roll }, 'Roll')), out);
 }
-
-export { toast, TRADE_CLASSES };

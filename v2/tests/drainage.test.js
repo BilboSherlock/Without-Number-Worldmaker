@@ -53,7 +53,7 @@ test('the bend that hides the lattice can be undone', async () => {
   for (let k = 0; k < 300; k++) {
     const a = k * 0.71, b = k * 0.13, p = [Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)];
     const back = warp.from(warp.to(p, [0, 0, 0]));
-    assert.ok(Math.hypot(back[0] - p[0], back[1] - p[1], back[2] - p[2]) * Rm < 20, 'a point does not come back to itself');
+    assert.ok(Math.hypot(back[0] - p[0], back[1] - p[1], back[2] - p[2]) * Rm < W.grid.spacing * 0.5, 'a point does not come back to itself'); // half a metre in a thousand of the simulation's spacing
   }
 });
 

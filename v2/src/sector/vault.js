@@ -9,12 +9,11 @@
  *  - Faction notes (folder Factions/) hold SWN stats; notes in Megacorps/ are corporations with an `**HQ:** [[System]]` line;
  *    notes in Campaign Starts/ that link a planet become hooks. Wikilinks anywhere count as backlinks.
  */
-import { clamp } from '../kernel/math.js';
 import { genFaction, hpOfRating, STARS } from '../data/swn.js';
 import { rng as makeRng } from '../kernel/rng.js';
 import { parseHex, hexCol, hexRow, hexDistance } from './hex.js';
-import { sectorFromRows, parseNumber, guessFactionTag } from './rows.js';
-import { starOf, worldId } from './generate.js';
+import { sectorFromRows, guessFactionTag } from './rows.js';
+import { starOf } from './generate.js';
 
 export const VAULT_DIRS = ['Systems', 'Factions', 'Campaign Starts', 'Megacorps', 'Timeline', 'NPCs', 'Settlements'];
 
@@ -336,5 +335,3 @@ export function sectorFromVault(data) {
   };
   return sector;
 }
-
-export { clamp, parseNumber, worldId };

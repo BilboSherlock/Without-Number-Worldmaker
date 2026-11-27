@@ -5,17 +5,15 @@ import { touches } from '../world/events.js';
 import { BELT_NAMES } from '../world/belt-profiles.js';
 import { RURAL, WAYS } from '../ways/standards.js';
 import { h, kv, bar, sparkline, sectionTitle } from '../app/core.js';
-import { fmtCompact, fmtInt, DEG } from '../kernel/math.js';
+import { fmtCompact, fmtInt } from '../kernel/math.js';
 import { fmtLatLon, llToVec, addressOf, formatAddress, levelForKm, spacingKm } from '../kernel/hexgrid.js';
-import { surfaceOf, WATER } from '../surface/field.js';
+import { surfaceOf, WATER, flowing } from '../surface/field.js';
 import { coverOf, COVER } from '../surface/cover.js';
 import { townPosition } from '../surface/siting.js';
 import { BIOMES, KOPPEN, SOILS, ROCKS, DEPOSIT } from '../data/earth.js';
 import { HAZARDS } from '../world/hazards.js';
 import { SETTING_NAMES, BOUNDARY_NAMES } from '../world/tectonics.js';
 import { HOLDRIDGE_REGIONS, HOLDRIDGE_PROVINCES } from '../data/earth.js';
-import { LAKE } from '../world/hydrology.js';
-import { MONTHS } from '../render/layers.js';
 
 const sign = (v) => (v >= 0 ? '+' : '');
 
@@ -59,7 +57,7 @@ const beltText = (belt, km) => `${BELT_NAMES[belt.type]}, ${belt.present ? 'stil
 export function cellInspector(W, c, at = null) {
   const g = W.grid, P = W.params, N = g.N, land = !P.hasOceans || W.elev[c] > 0;
   const el = h('div', { class: 'insp' });
-  el.append(h('h1', fmtLatLon(at?.lat ?? g.lat[c], at?.lon ?? g.lon[c])), h('div', { class: 'sub' }, `hex ${g.label(c)} · ${land ? 'land' : 'ocean'} · ${fmtInt(W.elev[c])} m mean`));
+  el.append(h('h1', fmtLatLon(...(at ? [at.lat, at.lon] : surfaceOf(W).cellLatLon(c)))), h('div', { class: 'sub' }, `hex ${g.label(c)} · ${land ? 'land' : 'ocean'} · ${fmtInt(W.elev[c])} m mean`));
   if (at) el.append(groundHere(W, at));
   const t = (m) => W.tempM[m * N + c], p = (m) => W.precipM[m * N + c];
   const sec = h('section', sectionTitle('Place'), kv([
@@ -102,7 +100,8 @@ function groundHere(W, at) {
   const levels = [...new Set([W.grid.level, at.hex?.level ?? W.grid.level, levelForKm(1, W.grid.R), fine])].sort((a, b) => a - b);
   return h('section', sectionTitle('Ground at this point'), kv([
     ['Height', `${s.z.toFixed(1)} m`], ['Surface', s.water ? `${['', 'sea', 'lake', 'river'][s.water]}, ${s.depth.toFixed(1)} m deep` : COVER[cover][0]],
-    s.water === WATER.RIVER ? ['River width', metres(s.riverWidth)] : river ? ['Nearest river', `${metres(river.riverDist)}, ${metres(river.riverWidth)} wide`] : null,
+    ['Landform', S.landform(p)],
+    flowing(s.water) ? [s.water === WATER.RIVER ? 'River width' : 'Stream width', metres(s.flowWidth)] : river ? ['Nearest river', `${metres(river.riverDist)}, ${metres(river.riverWidth)} wide`] : null,
     road ? [road.d <= road.seg.wa / 2 ? 'On a way' : 'Nearest road', roadText(road, metres)] : null, s.water ? null : ['Slope', `${(S.slope(p, 30) * 100).toFixed(1)}%`],
   ].filter(Boolean)), h('table', { class: 't' }, h('tbody', levels.map((level) => h('tr', h('td', { class: 'mono' }, formatAddress(addressOf(level, p[0], p[1], p[2]))), h('td', { class: 'r dim' }, metres(spacingKm(level, W.grid.R) * 1000)))))));
 }
@@ -136,5 +135,3 @@ export function worldOverview(W, world, { onCity, onPolity, extra }) {
     W.errors?.length ? h('div', { class: 'note bad' }, W.errors.map((e) => `Stage “${e.stage}” failed: ${e.message}`).join('; ')) : null,
     h('p', { class: 'faint small mono' }, `simulated in ${(W.timings.total / 1000).toFixed(1)} s`));
 }
-
-export { DEG, MONTHS, LAKE };

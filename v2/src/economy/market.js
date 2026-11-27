@@ -518,5 +518,3 @@ export class SectorEconomy {
     };
   }
 }
-
-export { TRADE_TYPES, GOODS };

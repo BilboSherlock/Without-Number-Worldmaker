@@ -100,7 +100,6 @@ export function placeSites(W, P, rng) {
 }
 
 const DEG_ = DEG;
-export { DEG_ };
 
 /** Attach community tags to cities and court tags to polities. */
 export function attachTags(W, P, rng) {
