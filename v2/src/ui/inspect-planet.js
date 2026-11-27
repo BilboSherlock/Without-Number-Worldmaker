@@ -1,4 +1,5 @@
 /** Inspector content for the surface: a map cell, a settlement of the planet, and the world as a whole. */
+import { resourcesOf } from '../world/commerce.js';
 import { damageIn, describeDamage } from '../ways/damage.js';
 import { touches } from '../world/events.js';
 import { BELT_NAMES } from '../world/belt-profiles.js';
@@ -26,6 +27,20 @@ function roadText(hit, metres) {
   const grade = seg.za === undefined || !seg.length ? null : Math.abs(seg.zb - seg.za) / seg.length;
   const on = { bridge: 'on a bridge', ford: 'at a ford', ferry: 'by ferry', tunnel: 'in a tunnel', viaduct: 'on a viaduct', cutting: `in a cutting ${Math.round(seg.depth)} m deep`, embankment: `on an embankment ${Math.round(seg.depth)} m high` }[seg.over];
   return [name, `${seg.wa} m wide`, grade === null ? null : `grade ${(grade * 100).toFixed(1)}%`, on ?? 'on the ground', `opened ${seg.edge.built}`].filter(Boolean).join(', ');
+}
+
+/** How busy a town is against the usual one, and how much of it is only passing. */
+function tradeText(town) {
+  const t = town.trade;
+  if (!t) return '';
+  const busy = t.index >= 3 ? 'a great market' : t.index >= 1.5 ? 'busy' : t.index >= 0.6 ? 'ordinary' : 'quiet';
+  return [`${busy} (${t.index.toFixed(1)} times the usual)`, t.passing >= 0.1 ? `${Math.round(t.passing * 100)}% passing through` : null, t.sea >= 0.1 ? `${Math.round(t.sea * 100)}% by sea` : null].filter(Boolean).join(', ');
+}
+
+/** The deposits a town can work, and what its country is good for. */
+function reachText(W, town) {
+  const r = resourcesOf(W, town);
+  return [...r.deposits.filter((d) => d.near).slice(0, 3).map((d) => `${d.name.toLowerCase()} ${d.km} km`), r.fertility >= 0.25 ? 'fertile land' : null, r.grass >= 0.2 ? 'grassland' : null, r.forest >= 0.25 ? 'forest' : null, r.water ? `the ${r.water}` : null].filter(Boolean).join(', ');
 }
 
 /** The ways into a town and how well it is placed for trade, in words. */
@@ -100,7 +115,7 @@ export function townInspector(W, town, { onOpen, onZoom }) {
     h('h1', town.name), h('div', { class: 'sub' }, `${town.alive ? `${fmtInt(town.pop)} people` : 'ruin'} · founded ${town.founded}${town.origin ? ` (${town.origin})` : ''}`),
     h('div', { class: 'row tight' }, h('button', { class: 'btn primary', onclick: onOpen }, 'Open settlement'), h('button', { class: 'btn', onclick: onZoom }, 'Show on map')),
     h('div', { class: 'statgrid' }, ...[[fmtCompact(town.pop), 'in the town'], [fmtCompact(town.total), 'in its region'], [town.rank + 1, 'rank']].map(([v, l]) => h('div', { class: 'stat' }, h('b', String(v)), h('span', l)))),
-    kv([['Polity', pol ? `${pol.name} (${pol.government})` : '—'], ['Culture', cul ? `${cul.name}; ${cul.religionName}` : '—'], ['Roles', town.roles.join(', ')], ['Why here', (town.advantages ?? []).join(', ') || 'good land'], ['Connections', connectionsOf(W, town)], ['Roads out of use', damageIn(W).filter((d) => d.town === town.name).slice(0, 4).map(describeDamage).join('; ')], ['Facilities', (town.facilities ?? []).join(', ')], ['Location', fmtLatLon(...townPosition(W, town))], ['Hex', formatAddress(addressOf(levelForKm(1, g.R), ...llToVec(...townPosition(W, town))))],
+    kv([['Polity', pol ? `${pol.name} (${pol.government})` : '—'], ['Culture', cul ? `${cul.name}; ${cul.religionName}` : '—'], ['Roles', town.roles.join(', ')], ['Why here', (town.advantages ?? []).join(', ') || 'good land'], ['Connections', connectionsOf(W, town)], ['Trade', tradeText(town)], ['Within reach', reachText(W, town)], ['Roads out of use', damageIn(W).filter((d) => d.town === town.name).slice(0, 4).map(describeDamage).join('; ')], ['Facilities', (town.facilities ?? []).join(', ')], ['Location', fmtLatLon(...townPosition(W, town))], ['Hex', formatAddress(addressOf(levelForKm(1, g.R), ...llToVec(...townPosition(W, town))))],
       ['Peak', town.peak > town.total * 1.05 ? `${fmtCompact(town.peak)} in ${town.peakYear}` : ''], ['Community tag', town.communityTag ? `${town.communityTag.name}: ${town.communityTag.summary}` : ''], ['Starport access', town.access !== undefined && Number.isFinite(town.access) ? `${town.access.toFixed(0)} h` : '']]),
     events.length ? h('section', sectionTitle('Chronicle'), h('ul', { class: 'small' }, events.map((e) => h('li', h('b', String(e.year)), ` ${e.text}`)))) : null);
 }

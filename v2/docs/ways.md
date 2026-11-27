@@ -85,7 +85,7 @@ Over the sweep's 148 towns the same rules leave 15 to 20% less street in towns a
 
 In rough order of what they would unlock:
 
-1. **No traffic loads the graph**, and damage does not act back on the history: a cut town grows no slower.
+1. **No traffic loads the graph.** The trade towns record comes from the demand between them, not from journeys over these edges.
 2. **One corridor, one way.** A road link that shares a railway's line has no road beside the rails; inside a town it is rail only.
 3. **Open-country routes are coarse.** They are chosen on hexes about 3.4 km across, then aligned. Where the ground is rough the engine cuts and tunnels; it does not yet lengthen the route into switchbacks.
 4. **Junctions are points.** Where planet roads meet there is no junction layout, and ways that cross do not know each other.

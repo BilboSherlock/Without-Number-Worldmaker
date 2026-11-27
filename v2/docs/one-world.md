@@ -56,7 +56,6 @@ Limits:
 - A road shown in an early year has today's class: a railway is not first a track.
 - Borders have no timeline.
 - The network is worked out between simulation cells; the exact line is traced afterwards.
-- Ports, industries and town plans do not yet respond to how much trade passes.
 
 ## Step 3, built: ways to design standards
 
@@ -73,6 +72,14 @@ Planet roads and town streets are one graph, with journeys from door to door and
 - War and disaster break bridges, viaducts, tunnels, fords and cuttings, which closes roads until repaired.
 - Travel speed follows tech level, in route times and in how the history builds the network.
 - Every settlement houses its people first: homes are at least 80% of the floor in places under 2,000, and 60% in larger ones.
+
+## Step 6, built: the trade loop
+
+- Each town records the trade it sees (`world/commerce.js`): how much against the usual town, the share only passing through, the share by sea, and its sea trade against the usual port.
+- A planet town follows an industry only where there is something for it to work on (`settlement/industry.js`): a deposit in reach (40 km at TL0 to 300 km at TL4, twice that to process), fertile land, grassland, forest, water, a harbour, goods coming through, a seat of government. Each says why. The vault's trade class and trade tags decide which are favoured.
+- Fields, woods and waters matter less as a town grows; manufacturing matters more.
+- Harbours are longer where more cargo comes by sea, and busy towns give more of themselves to markets and warehouses.
+- War and disaster take part of a town's reach until its ways are repaired, so it holds fewer people for that time. At high tech levels repairs are quick and the loss small.
 
 ## Not yet one
 
@@ -103,16 +110,16 @@ Checked against the 23 worlds in the linked vault and the code that reads them.
 | `TL`, `worldPlanetfall` | Technology, length of history | Applied (no note sets planetfall) |
 | `isMoon` | Length of day | Applied |
 | `worldRegionCount` | At least that many towns, the largest called regional centres | Partly: no regions exist as areas |
-| `tradeClass`, `tradeTags` | Sector economy | Partly: towns' industries ignore them |
+| `tradeClass`, `tradeTags` | Sector economy; which industries towns favour | Applied |
 | `worldTags` | About 20 of the tags in use change something physical or social in the tag table | Partly: 30 do not (a few of those are read by name elsewhere) |
 | `Seagoing Cities`, `Flying Cities` tags | Towns on the water or in the air | Not applied |
 | `worldMoonCount` | Tides | Not applied |
 
 ## Next steps, in order
 
-1. **Finish the loop.** Trade shaping industries, ports and town plans; borders on the timeline.
+1. **Close what the loop leaves open.** Town industries feeding the sector market; river cargo as traffic; borders on the timeline.
 2. **Whole cities.** Plan the full extent in tiles, built as they come into view, with the same results in any order.
 3. **Rivers carve the land** on the fine mesh, so towns, roads and coasts follow valleys that water made.
 4. **Regions** as areas, from the vault's count, each with its capital, land and economy.
 5. **Tiles in a worker** for all ground drawing.
-6. **The rest of the vault**: trade classes into town industry, the tags that do nothing, seagoing and flying cities.
+6. **The rest of the vault**: the tags that do nothing, seagoing and flying cities.

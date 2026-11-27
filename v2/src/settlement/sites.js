@@ -27,11 +27,12 @@ export function rectPoly(cx, cy, a, w, h) {
 }
 
 /** What a quay needs: length along the shore and depth of yard behind it, by technology and traffic. */
-export function portDims(tl, pop, river) {
+export function portDims(tl, pop, river, harbour = 1) {
   // the quay a town needs is set by the cargo it moves: tonnes a head a year, the share that goes by water, and what a metre
   // of quay can handle with the gear of the age. So length grows in proportion to population.
   const t = clamp(Math.floor(tl), 0, 4);
-  const tonnes = pop * [0.3, 0.8, 3, 8, 12][t] * (river ? 0.25 : 0.5);
+  // `harbour` is the town's sea trade against the usual port's: a quiet one lands half as much for its size, a great one more
+  const tonnes = pop * [0.3, 0.8, 3, 8, 12][t] * (river ? 0.25 : 0.5) * clamp(0.5 + 0.5 * Math.sqrt(harbour), 0.5, 3);
   let L = clamp(tonnes / [150, 250, 600, 1500, 2500][t], [20, 30, 40, 60, 60][t], river ? [160, 220, 500, 900, 900][t] : [220, 300, 900, 2200, 2200][t]);
   let D = t <= 1 ? clamp(30 + L * 0.2, 28, 70) : t === 2 ? clamp(60 + L * 0.12, 60, 190) : clamp(100 + L * 0.15, 100, 460);
   // a port never swallows its town: cap it at about an eighth of the built area, scaling quay and yard together
@@ -68,7 +69,7 @@ export function siteNeeds(S, ctx, tl) {
   const waterTown = keys.has('docks') || keys.has('port') || roles.includes('major port') || ((S.site === 'Coastal' || S.site === 'Island' || S.site === 'River') && pop >= 300);
   // on a river alone, only one wide enough for the age's vessels gets a port
   const onSea = S.site === 'Coastal' || S.site === 'Island' || !!ctx.town?.coastal;
-  if (waterTown && (onSea || townRiverWidth(S, ctx) >= navigableWidth(tl))) needs.push({ type: 'port', extent: portDims(tl, pop, !onSea).L });
+  if (waterTown && (onSea || townRiverWidth(S, ctx) >= navigableWidth(tl))) needs.push({ type: 'port', extent: portDims(tl, pop, !onSea, ctx.town?.trade?.harbour).L });
   if (roles.includes('starport') || keys.has('pad')) { const d = starportDims(pop); needs.push({ type: 'starport', extent: Math.max(d.fw, d.fd) }); }
   else if (tl >= 3 && S.tier >= 3 && pop > 30000) needs.push({ type: 'airport', extent: clamp(1100 + 300 * Math.log10(pop / 3e4), 1100, 2400) + 160 });
   if (tl >= 2 && pop >= 150 && (railHeading(ctx) || (S.tier >= 3 && pop > 15000))) needs.push({ type: 'rail', extent: 500 });
@@ -216,7 +217,7 @@ function planPort(plan, S, o) {
   const river = !open.length;
   if (river && townRiverWidth(S, o.ctx) < navigableWidth(tl)) return null;
   const berths = river ? shore : open;
-  const { L: Lr, D } = portDims(tl, pop, river);
+  const { L: Lr, D } = portDims(tl, pop, river, o.ctx.town?.trade?.harbour);
   // The quay is a straight edge laid along the shore, and the harbour is graded to fit it: the berth in front is dredged, the yard
   // behind reclaimed, as real harbours are. So what matters in choosing the place is how much dry land lies behind a stretch of
   // shore and how much open water in front of it.

@@ -5,9 +5,9 @@
     "precip": "30f5f5f78d5ddea8",
     "biome": "9c506413efc8b09b",
     "discharge": "23b51d55d799abd9",
-    "pop": "aa8fe69e88390e06",
+    "pop": "294513c6b775eedc",
     "owner": "44851c0dc0e799ec",
-    "cities": "a21e0b9173929d0f",
+    "cities": "044dc9817d6d3f84",
     "history": "45d316deb6c3f501",
     "totalPop": 6900118
   },
@@ -29,9 +29,9 @@
     "precip": "c54b232568fd6c2a",
     "biome": "9b26ef0decd0db22",
     "discharge": "30779f38e70d74ee",
-    "pop": "55681a638fc306f1",
+    "pop": "cdada63ab3a3fa3d",
     "owner": "68548b657e6083f2",
-    "cities": "69597091bd02cdf7",
+    "cities": "6ddfb8c7ac394ad4",
     "history": "1142e19eea0828ea",
     "totalPop": 535063
   },
@@ -41,10 +41,10 @@
     "precip": "a4ab923aeaa37763",
     "biome": "496b599b7ad67638",
     "discharge": "635d535c299973ea",
-    "pop": "e624298b37597259",
-    "owner": "0eb96aeffd4299a4",
-    "cities": "24447dc209d2995c",
-    "history": "932bfacaabab7217",
+    "pop": "d5df1281c819cf14",
+    "owner": "2ee7da72b926d2c9",
+    "cities": "59199b6982e733c2",
+    "history": "e0185b63c9350122",
     "totalPop": 7888841
   },
   "Alien": {
@@ -53,9 +53,9 @@
     "precip": "770ac8158f7b3132",
     "biome": "5a1e1bece07c623a",
     "discharge": "d4108dfca0d1fbcc",
-    "pop": "4cd179448c579c00",
+    "pop": "a26546d9644d1dfd",
     "owner": "fcbe2cebfc76b75b",
-    "cities": "bd06509d03dc5436",
+    "cities": "dc2757f449c03f3e",
     "history": "ff1a55cddd7cf5ec",
     "totalPop": 1411536253
   },
@@ -67,7 +67,7 @@
     "discharge": "a056c20160a76b18",
     "pop": "bf6d02140162cec5",
     "owner": "517de53e8cdb2cde",
-    "cities": "3c73d51f7217b566",
+    "cities": "f49e87fd5b43b68e",
     "history": "b14490b9749d76b3",
     "totalPop": 0
   },
@@ -77,10 +77,10 @@
     "precip": "e8f960a4feff8255",
     "biome": "5d0bab4120885f39",
     "discharge": "cec84299d947dad8",
-    "pop": "1b3138b3e1bcc886",
-    "owner": "729b60806a690f21",
-    "cities": "78ce9f951026084c",
-    "history": "cb1e43d58c66d238",
+    "pop": "cf33e5317c97a32a",
+    "owner": "078e78e85ae2455d",
+    "cities": "a46b9e4e376ad868",
+    "history": "1614b3a6dbf4dfb0",
     "totalPop": 233534283
   },
   "Tomb": {
@@ -91,8 +91,8 @@
     "discharge": "255a626bd9327cda",
     "pop": "bf6d02140162cec5",
     "owner": "517de53e8cdb2cde",
-    "cities": "6c53668634193e4c",
-    "history": "05db4b4b7230fcec",
+    "cities": "2e0c6bbde4af3772",
+    "history": "8e7be10eb1e2d3eb",
     "totalPop": 0
   }
 }

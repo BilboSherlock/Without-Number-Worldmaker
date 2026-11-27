@@ -332,7 +332,7 @@ function community(e, S) {
 }
 
 function economy(e, S) {
-  content.append(sheet(h('h1', 'Economy'), h('h2', 'Livelihoods'), h('ul', S.industries.map((i) => h('li', i))),
+  content.append(sheet(h('h1', 'Economy'), h('h2', 'Livelihoods'), h('ul', S.industries.map((i) => h('li', i, S.industryWhy?.[i] ? h('span', { class: 'dim' }, ` · ${S.industryWhy[i]}`) : null))),
     h('h2', 'Trade'), kv([['Exports', S.exports.join(', ')], ['Imports', S.imports.join(', ')], ['Dependence', `${Math.round(S.dependence * 100)}% on supplies from outside`]]),
     h('p', { class: 'small dim' }, `Cargo types are the sector economy's own (${TRADE_TYPES.slice(0, 6).join(', ')}…), so these figures can be traded on the Markets view.`),
     h('h2', 'Dependencies'), h('ul', S.critical.map((c) => h('li', `${c}`)))));

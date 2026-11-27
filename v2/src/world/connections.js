@@ -6,6 +6,7 @@
  * and ports trade by sea. What a town can reach in turn shapes it: well-joined towns hold more people, and daughter towns
  * prefer to stand by a road. Every link records the year it was built.
  */
+import { repairYears } from './events.js';
 import { pace, daysFactor } from '../ways/standards.js';
 import { clamp } from '../kernel/math.js';
 import { MinHeap } from '../kernel/heap.js';
@@ -40,6 +41,7 @@ export class Connections {
     this.efforts = new Map();
     this.access = new Map();
     this.cities = [];
+    this.lost = new Map(); // town → the share of its reach that damage has taken until the next look
   }
 
   #key(a, b, mode) { return `${mode[0]}${Math.min(a, b)}:${Math.max(a, b)}`; }
@@ -232,8 +234,21 @@ export class Connections {
   /** How many people a town can hold for its place in the network, as a factor on what its land allows. */
   factor(id) {
     const a = this.access.get(id);
-    return a === undefined ? 1 : clamp(0.55 + 0.45 * Math.sqrt(a), 0.65, 1.6);
+    return (a === undefined ? 1 : clamp(0.55 + 0.45 * Math.sqrt(a), 0.65, 1.6)) * (1 - (this.lost.get(id) ?? 0));
   }
+
+  /**
+   * War or disaster has struck a town: its ways are broken until repaired, and for as much of the coming `years` as that
+   * takes it can hold fewer people. A town with no road has none to lose.
+   */
+  disrupt(id, severity, tech, years) {
+    if (!this.links.some((l) => l.mode === 'road' && (l.a === id || l.b === id))) return;
+    const share = Math.min(1, repairYears(tech, severity) / years);
+    this.lost.set(id, Math.min(0.4, (this.lost.get(id) ?? 0) + 0.3 * severity * share));
+  }
+
+  /** What was broken has now been counted. */
+  repaired() { this.lost.clear(); }
 
   /** How close a cell is to a road already built, 1 on it to 0 at 120 km or more. */
   roadside(cell, towns) {

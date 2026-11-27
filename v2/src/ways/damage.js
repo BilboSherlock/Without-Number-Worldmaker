@@ -7,7 +7,7 @@
  */
 import { hashInt, unit, pointOf } from '../network/geometry.js';
 import { townVector } from '../surface/siting.js';
-import { harmOf } from '../world/events.js';
+import { harmOf, repairYears } from '../world/events.js';
 
 /** What each harm can break, with how likely a full-strength event is to break it, and how far from a town, km: base + per severity. */
 const HARMS = {
@@ -16,8 +16,6 @@ const HARMS = {
   earthquake: { reach: [20, 70], breaks: { bridge: 0.5, viaduct: 0.6, tunnel: 0.4 }, name: 'earthquake' },
   landslide: { reach: [6, 10], breaks: { cutting: 0.8, tunnel: 0.3 }, name: 'landslide' },
 };
-/** Years to repair a break at full severity, by tech level 0 to 4. */
-const REPAIR = [8, 6, 3, 2, 1];
 /** A cutting shallower than this does not slide, metres. */
 const DEEP = 3;
 
@@ -60,7 +58,7 @@ export function roadDamage(W) {
       if (!chance || q.built > e.year) return;
       const near = towns.find(({ v }) => v[0] * q.p[0] + v[1] * q.p[1] + v[2] * q.p[2] >= least);
       if (!near || unit(hashInt(i + 1, hashInt(k + 1, e.year))) >= chance * severity) return;
-      const years = Math.max(1, Math.round(REPAIR[tech] * (0.4 + severity)));
+      const years = repairYears(tech, severity);
       list.push({ road: q.road, at: q.at, type: q.type, p: q.p, from: e.year, until: e.year + years, cause: harm.name, town: near.town.name });
     });
   });

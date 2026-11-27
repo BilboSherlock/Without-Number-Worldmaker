@@ -6,6 +6,7 @@
  * Profiles: SWN planetary settlement, Distant Lights frontier outpost, WWN regional community, CWN urban city, or a hybrid of
  * modules. Population bands, capacities and coefficients are application estimates, not Without Number rules.
  */
+import { planetIndustries } from './industry.js';
 import { touches, harmOf } from '../world/events.js';
 import { Rng } from '../kernel/rng.js';
 import { Language } from '../kernel/lang.js';
@@ -209,12 +210,20 @@ export function generateSettlement(input) {
   if (town?.roles?.includes('mining town')) wanted.add('Mineral extraction');
   if (town?.roles?.includes('farming centre')) wanted.add('Grain farming');
   if (town?.roles?.includes('major port')) wanted.add('Port services');
-  const industries = [...wanted].map((n) => D.INDUSTRIES.find((i) => i.n === n)).filter((i) => i && tl >= i.tl[0]);
-  while (industries.length < clamp(1 + S.tier, 2, 5) && industries.length < indPool.length) {
-    const pick = pickWeighted(re, indPool.filter((i) => !industries.includes(i)), (i) => (i.theme === 'trade' || i.theme === 'service' ? 1.4 : 1) * (sealed && i.theme === 'farming' ? 0.2 : 1));
-    industries.push(pick);
+  let industries;
+  if (W && town) {
+    // on a planet a town lives by what its country and its roads give it
+    industries = planetIndustries({ W, town, world, tl, pop: S.pop, count: clamp(1 + S.tier, 2, 5), sealed, favoured: wanted, rng: re, pool: indPool });
+    S.industryWhy = Object.fromEntries(industries.map((i) => [i.n, i.why]));
+  } else {
+    industries = [...wanted].map((n) => D.INDUSTRIES.find((i) => i.n === n)).filter((i) => i && tl >= i.tl[0]);
+    while (industries.length < clamp(1 + S.tier, 2, 5) && industries.length < indPool.length) {
+      const pick = pickWeighted(re, indPool.filter((i) => !industries.includes(i)), (i) => (i.theme === 'trade' || i.theme === 'service' ? 1.4 : 1) * (sealed && i.theme === 'farming' ? 0.2 : 1));
+      industries.push(pick);
+    }
+    industries = industries.slice(0, 6);
   }
-  S.industries = industries.slice(0, 6).map((i) => i.n);
+  S.industries = industries.map((i) => i.n);
   S.src.industries = o.industries ? 'edited' : 'generated';
   const out = {}, inp = {};
   for (const i of industries) { for (const [k, v] of Object.entries(i.out)) out[k] = (out[k] ?? 0) + v; for (const [k, v] of Object.entries(i.inp)) inp[k] = (inp[k] ?? 0) + v; }
@@ -267,6 +276,8 @@ export function generateSettlement(input) {
   const rd = R('districts');
   const nDistricts = S.tier === 0 ? 1 : clamp(2 + S.tier * 2 + rd.int(0, 2), 2, 14);
   const wantedDistricts = ['Historic core', 'Residential', 'Market'];
+  const trade = W && town ? town.trade : null, entrepot = !!trade && (trade.index >= 1.5 || trade.passing >= 0.4);
+  if (entrepot && S.tier >= 1) wantedDistricts.push('Warehouse and logistics');
   if (industries.some((i) => i.theme === 'industry' || i.theme === 'extraction')) wantedDistricts.push('Industrial');
   if (facKeys.has('docks') || facKeys.has('port')) wantedDistricts.push('Port or waterfront');
   if (facKeys.has('admin')) wantedDistricts.push('Administrative');
@@ -276,7 +287,9 @@ export function generateSettlement(input) {
   if (mod.corporate) wantedDistricts.push('Corporate');
   const districtTypes = [...new Set(wantedDistricts)];
   while (districtTypes.length < nDistricts) districtTypes.push(pickWeighted(rd, D.DISTRICTS.map((d) => d.n), (n) => (districtTypes.includes(n) ? 0.2 : 1)));
-  const shares = districtTypes.slice(0, nDistricts).map((n) => (n === 'Residential' ? 2.5 : n === 'Informal settlement' || n === 'Slum or neglected district' ? 1.6 : n === 'Historic core' ? 1.4 : 1) * (0.6 + rd.next()));
+  // the more goods come through, the more of the town is given to selling and storing them
+  const traffic = trade ? 1 + Math.min(1.5, trade.passing * 1.5 + Math.max(0, trade.index - 1) * 0.25) : 1;
+  const shares = districtTypes.slice(0, nDistricts).map((n) => (n === 'Residential' ? 2.5 : n === 'Informal settlement' || n === 'Slum or neglected district' ? 1.6 : n === 'Historic core' ? 1.4 : n === 'Market' || n === 'Warehouse and logistics' ? traffic : 1) * (0.6 + rd.next()));
   const totalShare = shares.reduce((a, b) => a + b, 0);
   const usedNames = new Set();
   S.districts = districtTypes.slice(0, nDistricts).map((type, i) => {

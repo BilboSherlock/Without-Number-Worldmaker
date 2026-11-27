@@ -8,6 +8,8 @@
  * (connections.js), and a town's place in that network changes what it can hold. Cultures drift apart with distance and time,
  * polities form, secede, merge and fight, and disasters from the hazard fields, plagues and collapse leave ruins.
  */
+import { workReach } from './commerce.js';
+import { harmOf } from './events.js';
 import { clamp, gauss, smoothstep, lerp, DEG } from '../kernel/math.js';
 import { HexSphereGrid } from '../kernel/hexgrid.js';
 import { Language } from '../kernel/lang.js';
@@ -267,6 +269,7 @@ export function runHistory(W, P, rng, noise) {
     }
     // what a town can reach shapes what it can hold
     for (const c of alive) K.set(c.id, (K.get(c.id) ?? 0) * network.factor(c.id));
+    network.repaired();
     const immYear = immTotal / hist * Math.exp(-3 * (year - start) / hist) * (3 / (1 - Math.exp(-3)));
     let weightSum = 0;
     for (const c of alive) { c.capacity = K.get(c.id) ?? 0; weightSum += Math.max(0, c.capacity - c.total) / Math.max(1, c.capacity); }
@@ -322,6 +325,7 @@ export function runHistory(W, P, rng, noise) {
       for (const d of rollDisasters(W, P, rng, c.cell, dt)) {
         const loss = d.severity * (tech >= 3 ? 0.08 : 0.16);
         c.total *= 1 - loss;
+        if (harmOf({ type: 'disaster', hazard: d.key })) network.disrupt(c.id, d.severity, tech, dt);
         say(within(year, c.id, c.founded), 'disaster', `${d.kind} strikes ${c.name}${loss > 0.06 ? ' with great loss of life' : ''}.`, { city: c.id, hazard: d.key, severity: d.severity });
         if (d.severity > 0.92 && tech <= 2 && c.total < 3000) kill(c, year, d.kind.toLowerCase());
       }
@@ -389,7 +393,7 @@ export function runHistory(W, P, rng, noise) {
         const cause = rng.pick(WAR_CAUSES), dur = rng.int(1, 9);
         const lc = cities.filter((c) => c.alive && c.polity === lose.id).sort((x, y) => Math.min(...cities.filter((z) => z.alive && z.polity === win.id).map((z) => g.gc(z.cell, x.cell))) - Math.min(...cities.filter((z) => z.alive && z.polity === win.id).map((z) => g.gc(z.cell, y.cell))));
         const take = lc.length <= 2 ? lc : lc.slice(0, 1 + (rng.chance(0.35) ? 1 : 0));
-        for (const c of take) { c.polity = win.id; c.total *= 0.94; }
+        for (const c of take) { c.polity = win.id; c.total *= 0.94; network.disrupt(c.id, Math.min(0.9, 0.3 + dur * 0.07), techAt(year), dt); }
         for (const c of cities) if (c.alive && (c.polity === win.id || c.polity === lose.id)) c.total *= 0.97;
         const fought = within(year, wars.length, Math.max(0, ...take.map((c) => c.founded)));
         const war = { start: Math.round(fought - dur), end: Math.round(fought), a: a.id, b: b.id, winner: win.id, cause, taken: take.map((c) => c.id) };
@@ -583,7 +587,7 @@ function assignRoles(W, P, alive, polities, tl) {
   const metal = (W.deposits ?? []).filter((d) => ['iron', 'copper', 'tin', 'gold', 'nickel', 'gems', 'diamond', 'coal', 'uranium', 'rareearth'].includes(d.type) && d.richness > 0.5);
   alive.slice(0, P.regionTarget || 0).forEach((c) => c.roles.push('regional centre')); // alive is ordered largest first
   alive.forEach((c) => {
-    if (metal.some((d) => g.gc(d.cell, c.cell) < 300)) c.roles.push('mining town');
+    if (metal.some((d) => g.gc(d.cell, c.cell) <= workReach(tl))) c.roles.push('mining town'); // ore it can dig and bring in
     if (W.fertility[c.cell] > 0.7 && c.pop > 150) c.roles.push('farming centre');
     if (c.coastal && c.rank < Math.max(3, alive.length * 0.15)) c.roles.push('major port');
     if (alive.some((o) => o.polity !== c.polity && g.gc(o.cell, c.cell) < 700) && P.war > 0) c.roles.push('fortress');

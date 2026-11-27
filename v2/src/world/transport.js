@@ -7,6 +7,7 @@
  * Travel time to the starport yields the access field and the share of the population the starport can reach, which the
  * economy pays for. How fast people travel, by tech level, is set in ways/standards.js.
  */
+import { measureTrade } from './commerce.js';
 import { pace, daysFactor } from '../ways/standards.js';
 import { MinHeap } from '../kernel/heap.js';
 import { clamp, smoothstep } from '../kernel/math.js';
@@ -132,14 +133,16 @@ function traceLinks(g, W, cities, landCost) {
     links.push(link);
     next[i].push({ to: j, link }); next[j].push({ to: i, link });
   }
+  const own = cities.map(() => 0), through = cities.map(() => 0);
   for (let i = 0; i < cities.length; i++) {
     const { via } = overLinks(next, i);
     for (let j = i + 1; j < cities.length; j++) {
       const load = (cities[i].total * cities[j].total) / (g.gc(cities[i].cell, cities[j].cell) ** 2 + 2500);
-      for (let x = j; via[x]; x = via[x].from) via[x].link.traffic += load;
+      for (let x = j; via[x]; x = via[x].from) { via[x].link.traffic += load; if (via[x].from !== i) through[via[x].from] += load; }
+      if (via[j]) { own[i] += load; own[j] += load; } // the trade between the two themselves
     }
   }
-  return links;
+  return { links, own, through };
 }
 
 /** Class by the traffic carried: the expensive ways go only where the load justifies them. */
@@ -164,7 +167,7 @@ export function runTransport(W, P, rng) {
   W.transport = T;
   if (cities.length < 1) { T.access = new Float32Array(N).fill(Infinity); return; }
 
-  const links = traceLinks(g, W, cities, landCost);
+  const { links, own, through } = traceLinks(g, W, cities, landCost);
   classify(tl, links);
   T.roads = links.map((r) => ({ a: r.a, b: r.b, path: r.path, km: Math.round(r.km), cls: r.cls, traffic: r.traffic, built: r.built }));
 
@@ -213,6 +216,14 @@ export function runTransport(W, P, rng) {
       if (r) T.seaLanes.push({ a: a.id, b: b.id, path: r.path, km: Math.round(d), built: way.built });
     }
   }
+
+  /* what each town trades, by land and by sea */
+  const sea = cities.map(() => 0), place = new Map(cities.map((c, i) => [c.id, i]));
+  for (const lane of T.seaLanes) {
+    const i = place.get(lane.a), j = place.get(lane.b), load = (cities[i].total * cities[j].total) / (lane.km ** 2 + 2500);
+    sea[i] += load; sea[j] += load;
+  }
+  measureTrade(cities, { own, through, sea });
 
   /* air and shuttle links */
   const big = cities.filter((c) => c.pop > 30000 || c.rank < 6).slice(0, 40);
