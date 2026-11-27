@@ -8,7 +8,7 @@ Plain ES modules, no build step, no dependencies. **It never writes to your vaul
 python serve.py                 # then open http://localhost:8766
 python serve.py 8800            # another port
 python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
-npm test                        # 89 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
+npm test                        # 95 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
 ```
 
 ES modules need an HTTP origin, so open the app through `serve.py` rather than from `file://`. The server listens on this machine only, serves with caching off, and gives the page a read-only window onto the vault (`/api/vault/info|stamp|bundle`). Without it, **Choose folder…** (Chrome or Edge) grants the browser read access to the vault instead.
@@ -36,6 +36,7 @@ The hexes reference the ground; they do not shape it.
 - **Rivers and roads** are vector lines with true widths, subdivided by seeded midpoint displacement. River water only falls downstream, banks contain it, lakes fill to their level.
 - **Land cover** is solved hex by hex with wave function collapse: water, ice and cliffs come from the terrain; the rest must be compatible with its neighbours and leans toward its coarser parent hex. Blocks of 16 × 16 have rims fixed by position alone, so the result does not depend on where you looked first. Under 1% of neighbouring pairs break a rule (fixed rim hexes are not solved against each other).
 - **Trees, shrubs, reeds and boulders** appear at true size from about 1.3 m a pixel, placed by a spacing constraint, never in water or on a road.
+- **Ways are built to standards** (`src/ways/`, `docs/ways.md`): widths, grades and curves by kind and tech level; planet roads carry a profile with cuttings, embankments, tunnels, viaducts and bridges that the ground itself shows close in; town streets follow junction and contour rules and make one network.
 - **Towns, roads and trade grow together** (`world/connections.js`): the network is extended as the history runs, a town's place in it changes what it can hold, new towns favour land by a road, and every way is dated. The surface map's *Year* slider shows the world as it stood.
 - **A town is part of the surface** (`surface/towns.js`, `render/town-paint.js`): it is placed with exact conversion between plan metres and points of the planet, its earthworks change what the surface reports, nothing wild grows on what it has built, and the surface map draws it at every zoom. A town's *Map* page is the surface map. The direction is set out in `docs/one-world.md`.
 - **Towns** take a real spot: dry, gentle ground, on the shore if coastal, beside the river if their hex has one. The town plan samples the same surface, so its coast, river and relief are the planet's, metre for metre.
@@ -78,6 +79,7 @@ src/
   kernel/             rng, noise, hex grid (addresses, neighbours, Dijkstra), heap, math, procedural languages
   surface/            the continuous surface (field), wave function collapse, land cover and objects, town siting
   network/            the stored rivers and roads: building them, cutting them to a town frame, routes
+  ways/               design standards and alignment for every kind of way
   data/               SWN, trade, WWN, settlement, earth and Perilous tables (…data.js are raw tables)
   sector/             hex geometry, generation, rows/CSV import, vault reader
   world/              params, tectonics, erosion, climate, hydrology, geology, biomes, hazards,

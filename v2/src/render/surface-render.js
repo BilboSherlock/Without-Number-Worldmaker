@@ -10,6 +10,7 @@ import { surfaceOf } from '../surface/field.js';
 import { coverOf, COVER } from '../surface/cover.js';
 import { townAt } from '../surface/towns.js';
 import { townGround } from './town-paint.js';
+import { paintWays } from './way-paint.js';
 import { oceanColor, layerById, layerColors, rgb, ramp } from './layers.js';
 
 const COVER_RGB = COVER.map(([, c]) => rgb(c));
@@ -164,7 +165,8 @@ function viewCos(proj, W, margin = 0) {
 
 /** Rivers or roads as true-width lines, refined to the pixel. */
 export function drawLines(ctx, W, proj, kind, dpr, year = Infinity) {
-  const surface = surfaceOf(W), list = kind === 'river' ? surface.rivers : surface.roads;
+  if (kind === 'road') return paintWays(ctx, W, proj, dpr, year);
+  const surface = surfaceOf(W), list = surface.rivers;
   const cut = viewCos(proj, W, W.grid.step * 2), c = proj.centre, res = proj.mpp * 3;
   const metreScale = 1 / proj.mpp, overview = clamp((W.grid.spacing * 1000) / proj.mpp / 14, 0.18, 4);
   const groups = new Map();

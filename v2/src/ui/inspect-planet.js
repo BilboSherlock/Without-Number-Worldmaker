@@ -1,5 +1,6 @@
 /** Inspector content for the surface: a map cell, a settlement of the planet, and the world as a whole. */
 import { BELT_NAMES } from '../world/belt-profiles.js';
+import { RURAL, WAYS } from '../ways/standards.js';
 import { h, kv, bar, sparkline, sectionTitle } from '../app/core.js';
 import { fmtCompact, fmtInt, DEG } from '../kernel/math.js';
 import { fmtLatLon, llToVec, addressOf, formatAddress, levelForKm, spacingKm } from '../kernel/hexgrid.js';
@@ -16,6 +17,15 @@ import { MONTHS } from '../render/layers.js';
 const sign = (v) => (v >= 0 ? '+' : '');
 
 /** Everything the simulation knows about one cell. */
+/** A way as built: its kind and width, the grade here, and what carries it. */
+function roadText(hit, metres) {
+  const { seg, d } = hit, name = WAYS[RURAL[seg.cls]].name;
+  if (d > seg.wa / 2) return `${metres(d)}, ${name}`;
+  const grade = seg.za === undefined || !seg.length ? null : Math.abs(seg.zb - seg.za) / seg.length;
+  const on = { bridge: 'on a bridge', ford: 'at a ford', ferry: 'by ferry', tunnel: 'in a tunnel', viaduct: 'on a viaduct', cutting: `in a cutting ${Math.round(seg.depth)} m deep`, embankment: `on an embankment ${Math.round(seg.depth)} m high` }[seg.over];
+  return [name, `${seg.wa} m wide`, grade === null ? null : `grade ${(grade * 100).toFixed(1)}%`, on ?? 'on the ground', `opened ${seg.edge.built}`].filter(Boolean).join(', ');
+}
+
 /** The ways into a town and how well it is placed for trade, in words. */
 function connectionsOf(W, town) {
   const mine = (W.links ?? []).filter((l) => l.a === town.id || l.b === town.id);
@@ -76,7 +86,7 @@ function groundHere(W, at) {
   return h('section', sectionTitle('Ground at this point'), kv([
     ['Height', `${s.z.toFixed(1)} m`], ['Surface', s.water ? `${['', 'sea', 'lake', 'river'][s.water]}, ${s.depth.toFixed(1)} m deep` : COVER[cover][0]],
     s.water === WATER.RIVER ? ['River width', metres(s.riverWidth)] : river ? ['Nearest river', `${metres(river.riverDist)}, ${metres(river.riverWidth)} wide`] : null,
-    road ? ['Nearest road', `${metres(road.d)}, ${['', 'track', 'road', 'railway', 'maglev'][road.seg.cls]}`] : null, s.water ? null : ['Slope', `${(S.slope(p, 30) * 100).toFixed(1)}%`],
+    road ? [road.d <= road.seg.wa / 2 ? 'On a way' : 'Nearest road', roadText(road, metres)] : null, s.water ? null : ['Slope', `${(S.slope(p, 30) * 100).toFixed(1)}%`],
   ].filter(Boolean)), h('table', { class: 't' }, h('tbody', levels.map((level) => h('tr', h('td', { class: 'mono' }, formatAddress(addressOf(level, p[0], p[1], p[2]))), h('td', { class: 'r dim' }, metres(spacingKm(level, W.grid.R) * 1000)))))));
 }
 

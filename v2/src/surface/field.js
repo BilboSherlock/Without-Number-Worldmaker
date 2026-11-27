@@ -17,7 +17,6 @@ import { tangentFrame, addressOf, neighboursOf } from '../kernel/hexgrid.js';
 import { clamp, lerp, smoothstep } from '../kernel/math.js';
 
 export const WATER = { NONE: 0, SEA: 1, LAKE: 2, RIVER: 3 };
-const ROAD_WIDTH = [0, 3, 8, 10, 16];
 /** How far a line may stray from its chord, as a share of the chord's length (all subdivisions together). */
 const REACH = 0.45;
 
@@ -171,8 +170,9 @@ export class Surface {
         let run = 0;
         for (let i = 0; i * 3 + 5 < edge.points.length; i++) {
           const a = pointOf(edge, i), b = pointOf(edge, i + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * this.Rm, mid = run + len / 2;
-          const ferry = edge.structures.some((q) => q.type === 'ferry' && mid >= q.from && mid <= q.to);
-          out.push({ a, b, cls: edge.cls, wa: ROAD_WIDTH[edge.cls], wb: ROAD_WIDTH[edge.cls], wander: 0, ferry, edge });
+          const on = (list) => list?.find((q) => mid >= q.from && mid <= q.to);
+          const span = on(edge.structures), work = on(edge.works);
+          out.push({ a, b, cls: edge.cls, wa: edge.width, wb: edge.width, za: edge.z?.[i], zb: edge.z?.[i + 1], wander: 0, ferry: span?.type === 'ferry', over: span?.type ?? work?.type ?? null, depth: work?.depth ?? 0, length: len, edge });
           run += len;
         }
       }
@@ -272,7 +272,29 @@ export class Surface {
       if (work.wet) { out.water = work.wet === 2 ? WATER.RIVER : WATER.SEA; out.level = placed.plan.datum; out.depth = Math.max(0, out.level - work.z); } else { out.water = WATER.NONE; out.level = 0; out.depth = 0; }
       break;
     }
+    // close enough to see them, the roads' earthworks are part of the ground
+    out.road = null; out.deck = null;
+    if (res <= 30 && out.water === WATER.NONE) this.#carry(p, res, out);
     return out;
+  }
+
+  /**
+   * A road's formation at a point: level across its width at the height of its profile, with sides at one in two down to the
+   * natural ground. A viaduct or bridge carries its deck over the ground, and a tunnel passes under it.
+   */
+  #carry(p, res, out) {
+    for (const placed of this.towns.values()) {
+      const q = placed.toPlan(p);
+      if (q && placed.at(q[0], q[1])) return; // within a town the road is a street, laid on the town's own ground
+    }
+    const hit = this.nearestLine('road', p, 60, res);
+    if (!hit || hit.seg.za === undefined || hit.seg.ferry) return;
+    const { seg, t, d } = hit, half = seg.wa / 2 + 0.5, z = lerp(seg.za, seg.zb, t);
+    if (seg.over === 'tunnel') return;
+    if (seg.over === 'viaduct' || seg.over === 'bridge') { if (d <= half) { out.deck = z; out.road = seg; } return; }
+    const side = Math.max(0, d - half) * 0.5;
+    out.z = clamp(out.z, z - side, z + side);
+    if (d <= half) out.road = seg;
   }
 
   /**

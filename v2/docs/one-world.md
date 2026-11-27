@@ -58,6 +58,10 @@ Limits:
 - The network is worked out between simulation cells; the exact line is traced afterwards.
 - Ports, industries and town plans do not yet respond to how much trade passes.
 
+## Step 3, built: ways to design standards
+
+See [ways.md](ways.md): one table of standards for every kind of way, planet roads fitted to their grade with earthworks the ground carries, and street rules in towns.
+
 ## Not yet one
 
 - **The outer city** beyond the central quarter is ground colour only: no streets or buildings. It needs the planner to work in tiles over the whole extent.

@@ -13,6 +13,8 @@
 import { addressOf, addressVec, neighboursOf, levelForKm, spacingKm, llToVec } from '../kernel/hexgrid.js';
 import { MinHeap } from '../kernel/heap.js';
 import { clamp } from '../kernel/math.js';
+import { standard, RURAL } from '../ways/standards.js';
+import { roundCorners, stations, profile, earthworks, steepest } from '../ways/alignment.js';
 
 /** How far from a town the road is routed on the finest hexes, metres. */
 const APPROACH = 9000;
@@ -173,13 +175,25 @@ function straighten(S, pts) {
   return out;
 }
 
-/** One pass of corner cutting; the ends stay put. */
-function smooth(pts) {
-  if (pts.length < 3) return pts;
-  const out = [pts[0]];
-  for (let i = 1; i + 1 < pts.length; i++) out.push(mixVec(pts[i], pts[i - 1], 0.25), mixVec(pts[i], pts[i + 1], 0.25));
-  out.push(pts.at(-1));
-  return out;
+/** Stations along a finished road, metres apart: what its profile and earthworks are worked out on. */
+const STATION = 120;
+
+/**
+ * The road's profile: fitted to the true ground at the grade of its kind, raised over bridges to clear the water, laid at
+ * water level where it fords or ferries.
+ */
+function level(S, line, at, structures, std) {
+  const ground = [], floor = [], afloat = [], tmp = {};
+  for (let i = 0; i < line.length; i++) {
+    const s = S.natural(line[i], 12, tmp), span = structures.find((q) => at[i] >= q.from && at[i] <= q.to);
+    const water = s.water ? s.level : null;
+    // under a bridge the profile is not asked to reach the bed
+    ground.push(water ?? s.z);
+    floor.push(span?.type === 'bridge' && water !== null ? water + (s.water === 3 ? 2 + s.riverWidth * 0.02 : 6) : null);
+    afloat.push(!!span);
+  }
+  const { z, steep } = profile(at, ground, floor, std.maxGrade);
+  return { z, steep, works: earthworks(at, z, ground, std.cut, std.fill, (i) => afloat[i]), grade: steepest(at, z) };
 }
 
 /** Wet stretches of an edge, metres from its start, and what carries the road over each. */
@@ -206,7 +220,7 @@ function structuresOf(S, pts, tl) {
     }
     while (next <= run + len) {
       if (near) {
-        const v = mixVec(a, b, len ? (next - run) / len : 0), s = S.sample(v, 8, tmp);
+        const v = mixVec(a, b, len ? (next - run) / len : 0), s = S.natural(v, 8, tmp);
         if (s.water) {
           open ??= { from: next, to: next, river: false, width: 0 };
           open.to = next;
@@ -273,11 +287,13 @@ export function buildRoads(W, S) {
         done.add(pair(here, step));
         chain.push(step);
       }
-      const line = smooth(straighten(S, chain.map((k) => points.get(k))));
+      const std = standard(RURAL[clamp(cls, 1, 4)], tl);
+      const { pts: line, at } = stations(roundCorners(straighten(S, chain.map((k) => points.get(k))), S.Rm, std.minRadius), S.Rm, STATION);
       const flat = new Float64Array(line.length * 3);
       line.forEach((v, i) => flat.set(v, i * 3));
       const { structures, length } = structuresOf(S, line, tl);
-      edges.push({ kind: cls >= 3 ? 'rail' : 'road', cls: clamp(cls, 1, 4), built, a: node(chain[0]), b: node(chain.at(-1)), points: flat, structures, length });
+      const { z, steep, works, grade } = level(S, line, at, structures, std);
+      edges.push({ kind: cls >= 3 ? 'rail' : 'road', cls: clamp(cls, 1, 4), built, a: node(chain[0]), b: node(chain.at(-1)), points: flat, z, works, grade, steep, width: std.width, structures, length });
     }
   }
   return { nodes, edges, refused };

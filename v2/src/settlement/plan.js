@@ -35,12 +35,12 @@ import { planSites, siteNeeds } from './sites.js';
 import { Occupancy, obbOverlap, corners } from './buildings.js';
 import { validatePlan } from './validate.js';
 import { HexRaster } from './hexraster.js';
+import { standard, RURAL, MIN_JUNCTION } from '../ways/standards.js';
 
 /** The frame is this many cells (of side `cs`) across and down. */
 const GW = 360, GH = 240;
 const DENSITY = [0.008, 0.012, 0.018, 0.022, 0.028]; // people per m² of built ground, by tech level
 const SPACING = [62, 74, 95, 130, 160]; // street spacing in metres
-const ROAD_WIDTH = [4.5, 5.5, 7.5, 11, 15];
 const MATERIALS = [['timber', 'wattle and daub', 'thatch and cob'], ['timber', 'stone', 'timber and plaster'], ['stone', 'brick', 'timber and slate'], ['brick', 'concrete', 'steel frame'], ['concrete', 'composite', 'glass and steel'], ['composite', 'glass and steel', 'smart ceramic']];
 const STREET_WORDS = ['Street', 'Lane', 'Row', 'Way', 'Road', 'Walk', 'Close', 'Terrace'];
 const MAIN_WORDS = ['High Street', 'Road', 'Highway', 'Pike', 'Avenue', 'Causeway'];
@@ -131,7 +131,9 @@ export function generatePlan(S, ctx) {
   plan.core = { x: grid.x[core], y: grid.y[core] };
 
   // the main roads come first: the planet's own, or invented ones where there are none
-  const mainW = ROAD_WIDTH[tl] * 1.2;
+  // the widths and grades every street here is built to
+  const std = { high: standard('arterial', tl), street: standard('collector', tl), side: standard('local', tl), lane: standard('lane', tl) };
+  const mainW = std.high.width;
   let roads = W && town ? clipRoads(W, town, width, height) : [];
   if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R });
 
@@ -146,7 +148,44 @@ export function generatePlan(S, ctx) {
   const inBuilt = (px, py) => { const dx = px - plan.core.x, dy = py - plan.core.y; return Math.hypot(dx, dy) < edgeR(Math.atan2(dy, dx)); };
   const isWater = (px, py) => { const i = grid.at(px, py); return i < 0 || water[i] > 0; };
   const slopeHere = (px, py) => slope[grid.near(px, py)];
+  const CELL = 48, laid = new Map();
+  const indexStreet = (pts) => {
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], seg = { ax, ay, bx, by, angle: Math.atan2(by - ay, bx - ax) };
+      for (let gy = Math.floor(Math.min(ay, by) / CELL); gy <= Math.floor(Math.max(ay, by) / CELL); gy++) {
+        for (let gx = Math.floor(Math.min(ax, bx) / CELL); gx <= Math.floor(Math.max(ax, bx) / CELL); gx++) {
+          const key = gy * 65536 + gx, list = laid.get(key);
+          if (list) list.push(seg); else laid.set(key, [seg]);
+        }
+      }
+    }
+  };
+  /** Every laid piece within `reach` of a point, with its foot there and how far off it is. */
+  const piecesNear = (x, y, reach, visit) => {
+    for (let gy = Math.floor((y - reach) / CELL); gy <= Math.floor((y + reach) / CELL); gy++) {
+      for (let gx = Math.floor((x - reach) / CELL); gx <= Math.floor((x + reach) / CELL); gx++) {
+        for (const s of laid.get(gy * 65536 + gx) ?? []) {
+          const dx = s.bx - s.ax, dy = s.by - s.ay, t = clamp(((x - s.ax) * dx + (y - s.ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+          const fx = s.ax + dx * t, fy = s.ay + dy * t, d = Math.hypot(x - fx, y - fy);
+          if (d <= reach) visit(s, fx, fy, d);
+        }
+      }
+    }
+  };
+  const nearestPiece = (x, y, reach) => {
+    let best = null;
+    piecesNear(x, y, reach, (s, fx, fy, d) => { if (!best || d < best.d) best = { s, x: fx, y: fy, d }; });
+    return best;
+  };
+  /** The angle between two directions taken as lines, 0 to a right angle. */
+  const between = (a, b) => { const d = Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))); return d > Math.PI / 2 ? Math.PI - d : d; };
+  /** The slope of the ground, as a vector uphill. */
+  const uphill = (x, y) => {
+    const e = cs * 2;
+    return [(elev[grid.near(x + e, y)] - elev[grid.near(x - e, y)]) / (2 * e), (elev[grid.near(x, y + e)] - elev[grid.near(x, y - e)]) / (2 * e)];
+  };
   const rasterise = (pts, cls, wMetres) => {
+    indexStreet(pts);
     // wide enough that a line of marked hexes is never crossed between two unmarked neighbours
     const r = Math.max(grid.d * 0.62, Math.hypot(wMetres / 2, cs * 0.55));
     for (let i = 1; i < pts.length; i++) {
@@ -159,20 +198,20 @@ export function generatePlan(S, ctx) {
   const nearStreet = (px, py, rad) => grid.within(px, py, rad + cs * 0.3, (j) => street[j] > 0);
 
   const mains = roads.map((road, i) => {
-    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: Math.max(5, road.invented ? mainW * (W ? 0.55 : 1) : mainW * (road.cls >= 2 ? 1 : 0.55)), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented };
+    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: road.invented ? Math.max(5, mainW * (W ? 0.55 : 1)) : Math.max(standard(RURAL[road.cls], tl).width, road.cls >= 2 ? mainW : std.side.width), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented };
     streets.push(st); rasterise(st.pts, 3, st.width);
     return st;
   });
   // each site's service road runs from its gate to the nearest road already there, not all the way to the centre: the shortest
   // piece of new road that connects it. Side streets branch from it like any other main
   const access = [];
-  const serve = sites.length ? streetRouter({ grid, water, slope, tl, sites, width: ROAD_WIDTH[tl] }) : null;
+  const serve = sites.length ? streetRouter({ grid, water, slope, tl, sites, width: std.street.width }) : null;
   for (const s of sites) {
     const join = nearestOnRoads(s.gate, [...mains, ...access]) ?? [plan.core.x, plan.core.y];
     if (Math.hypot(join[0] - s.gate[0], join[1] - s.gate[1]) < grid.cs * 2) continue; // the gate already opens on a road
     const pts = serve(s.gate, join);
     if (!pts || pts.length < 2) continue;
-    const st = { id: streets.length, name: s.roadName, pts, cls: 3, main: true, width: ROAD_WIDTH[tl], built: S.founded + S.age * 0.2, site: s.id };
+    const st = { id: streets.length, name: s.roadName, pts, cls: 3, main: true, width: std.street.width, built: S.founded + S.age * 0.2, site: s.id };
     streets.push(st); access.push(st); rasterise(pts, 3, st.width);
   }
 
@@ -182,15 +221,36 @@ export function generatePlan(S, ctx) {
   const loose = tl <= 2 ? 1 : 0.15; // how far a side street strays from square to the one it leaves
   const grow = (from, heading, cls, maxLen, parent, built, through = false) => { // `through`: an avenue crosses what it meets
     if (isWater(from[0], from[1])) return null; // nothing branches off in mid-bridge
-    const w = ROAD_WIDTH[tl] * (cls === 2 ? 1 : 0.62), pts = [[from[0], from[1]]], step = cs * 1.15;
+    // no street leaves a junction at a sliver to one already there
+    let sliver = false;
+    piecesNear(from[0], from[1], cs * 1.2 + 2, (s) => { if (between(heading, s.angle) < MIN_JUNCTION * 0.8) sliver = true; });
+    if (sliver && !through) return null;
+    const rule = cls === 2 ? std.street : std.side, w = rule.width, pts = [[from[0], from[1]]], step = cs * 1.15;
     let [x, y] = from, dir = heading, len = 0, beside = 0;
     const wobble = planned ? 0.02 : tl <= 2 ? 0.2 : 0.045; // modern streets are surveyed even where growth was piecemeal
     while (len < maxLen) {
       dir += noise.noise(x / (sp0 * 1.4) + parent * 7, y / (sp0 * 1.4), 6.1) * wobble * 2;
+      // where straight on would climb harder than the street can, it turns along the contour
+      const [gx, gy] = uphill(x, y);
+      if (Math.abs(gx * Math.cos(dir) + gy * Math.sin(dir)) > rule.maxGrade * 0.75) {
+        const contour = Math.atan2(gx, -gy), pick = Math.cos(contour - dir) >= 0 ? contour : contour + Math.PI;
+        dir += clamp(Math.atan2(Math.sin(pick - dir), Math.cos(pick - dir)), -0.4, 0.4);
+      }
       const nx = x + Math.cos(dir) * step, ny = y + Math.sin(dir) * step;
       if (nx < cs * 2 || ny < cs * 2 || nx > width - cs * 2 || ny > height - cs * 2 || isWater(nx, ny) || isReserved(nx, ny) || !inBuilt(nx, ny)) break;
       if (slopeHere(nx, ny) > buildableSlope * 1.4) break;
-      if (!through && len > sp0 * 0.35 && nearStreet(nx, ny, cs * 1.6)) { pts.push([nx, ny]); break; }
+      if (!through && len > sp0 * 0.35 && nearStreet(nx, ny, cs * 1.6)) {
+        // it has reached another street: it ends on it, turning in to meet it square if it would arrive at a sliver
+        const hit = nearestPiece(nx, ny, cs * 4 + 12);
+        if (!hit) pts.push([nx, ny]);
+        else if (between(dir, hit.s.angle) >= MIN_JUNCTION) pts.push([hit.x, hit.y]);
+        else {
+          const foot = nearestPiece(x, y, sp0 * 0.5);
+          if (foot && between(Math.atan2(foot.y - y, foot.x - x), foot.s.angle) >= MIN_JUNCTION && !isWater((x + foot.x) / 2, (y + foot.y) / 2) && !isReserved((x + foot.x) / 2, (y + foot.y) / 2)) pts.push([x, y], [foot.x, foot.y]);
+          else pts.push([x, y]); // better a close than a sliver of a corner
+        }
+        break;
+      }
       // a street running close beside another serves no ground the other does not: stop before building it
       if (!through && len > sp0 * 0.3) {
         const ox = -Math.sin(dir) * sp0 * 0.36, oy = Math.cos(dir) * sp0 * 0.36;
@@ -265,12 +325,56 @@ export function generatePlan(S, ctx) {
       }
     }
   }
+  function joinStrays() {
+    const lengthOf = (st) => st.pts.reduce((a, q, i) => a + (i ? Math.hypot(q[0] - st.pts[i - 1][0], q[1] - st.pts[i - 1][1]) : 0), 0);
+    const router = streetRouter({ grid, water, slope, tl, sites, width: std.street.width });
+    for (let round = 0; round < 3; round++) {
+      const copy = streets.map((st) => ({ ...st, pts: st.pts.map((p) => [...p]) }));
+      const g = buildStreetGraph(copy, { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4) });
+      const parent = g.nodes.map((_, i) => i), find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+      for (const e of g.edges) parent[find(e.a)] = find(e.b);
+      const groups = new Map(), groupOf = new Map();
+      for (const e of g.edges) {
+        const r = find(e.a), a = g.nodes[e.a], b = g.nodes[e.b], group = groups.get(r) ?? groups.set(r, { length: 0, ids: new Set() }).get(r);
+        group.length += Math.hypot(b.x - a.x, b.y - a.y); group.ids.add(e.street); groupOf.set(e.street, r);
+      }
+      if (groups.size < 2) return;
+      const [mainKey, main] = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+      const joined = [...main.ids].flatMap((id) => streets[id].pts);
+      const drop = new Set();
+      let made = 0;
+      for (const [key, group] of groups) {
+        if (key === mainKey) continue;
+        const mine = [...group.ids].filter((id) => !main.ids.has(id));
+        if (!mine.length) continue;
+        if (group.length < 160 && mine.every((id) => !streets[id].main)) { for (const id of mine) drop.add(id); continue; }
+        let best = null, bd = Infinity;
+        for (const id of mine) for (const p of streets[id].pts) for (const q of joined) { const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (d < bd) { bd = d; best = [p, q]; } }
+        if (!best) continue;
+        const pts = router(best[0], best[1]);
+        if (!pts || pts.length < 2) { if (mine.every((id) => !streets[id].main)) for (const id of mine) drop.add(id); continue; }
+        // over water it is a bridge, and so a main way
+        const wet = pts.some(([x, y], i) => isWater(x, y) || (i && isWater((x + pts[i - 1][0]) / 2, (y + pts[i - 1][1]) / 2)));
+        const st = { id: streets.length, name: wet ? `${lang.name()} Bridge` : '', pts, cls: wet ? 3 : 2, main: wet, width: std.street.width, built: S.founded + S.age * 0.35 };
+        streets.push(st); rasterise(pts, st.cls, st.width); made++;
+      }
+      if (drop.size) {
+        const kept = streets.filter((st) => !drop.has(st.id));
+        streets.length = 0;
+        for (const st of kept) { st.id = streets.length; streets.push(st); }
+        street.fill(0); laid.clear();
+        for (const st of streets) rasterise(st.pts, st.cls, st.width);
+      }
+      if (!made && !drop.size) return;
+    }
+  }
+
   // a ring street helps an organic town hang together
   if (!planned && tl <= 3 && gen1.length > 3) {
     const arc = Math.min(R * 0.55, sp0 * 3.2), n = 40;
     let pts = [];
     const flush = () => {
-      if (pts.length > 1) { const st = { id: streets.length, name: '', pts, cls: 2, width: ROAD_WIDTH[tl], built: S.founded + S.age * 0.3 }; streets.push(st); rasterise(st.pts, 2, st.width); }
+      if (pts.length > 1) { const st = { id: streets.length, name: '', pts, cls: 2, width: std.street.width, built: S.founded + S.age * 0.3 }; streets.push(st); rasterise(st.pts, 2, st.width); }
       pts = [];
     };
     for (let k = 0; k <= n; k++) {
@@ -306,11 +410,21 @@ export function generatePlan(S, ctx) {
       const gx = grid.x[i], gy = grid.y[i], sx = grid.x[from[i]], sy = grid.y[from[i]];
       if (nearStreet(gx, gy, sp0 * 0.55)) continue;
       const ang = Math.atan2(gy - sy, gx - sx) + (rng.next() - 0.5) * (planned ? 0 : 0.5);
-      const st = grow([sx, sy], planned || tl >= 3 ? square(ang) : ang, 1 + (dist[i] > spacingCells * 2 ? 1 : 0), Math.hypot(gx - sx, gy - sy) * 1.4 + sp0, -1, S.founded + S.age * (0.25 + 0.7 * rng.next()));
+      let heading = planned || tl >= 3 ? square(ang) : ang;
+      const stem = nearestPiece(sx, sy, cs * 3 + 8);
+      if (stem) {
+        const left = stem.s.angle + Math.PI / 2, side = Math.cos(left - heading) >= 0 ? left : left + Math.PI;
+        const off = Math.atan2(Math.sin(heading - side), Math.cos(heading - side));
+        if (Math.abs(off) > 1.2) continue; // the gap lies along that street, not off it: another will reach it
+        heading = side + clamp(off, -0.4, 0.4);
+      }
+      const st = grow(stem ? [stem.x, stem.y] : [sx, sy], heading, 1 + (dist[i] > spacingCells * 2 ? 1 : 0), Math.hypot(gx - sx, gy - sy) * 1.4 + sp0, -1, S.founded + S.age * (0.25 + 0.7 * rng.next()));
       if (st) made++;
     }
     if (!made) break;
   }
+
+  joinStrays();
 
   /* ---------- 3. blocks ---------- */
   const blockId = new Int32Array(N).fill(-1);
@@ -342,7 +456,7 @@ export function generatePlan(S, ctx) {
         if (i >= 0 && blockId[i] === b.id) pts.push([px, py]);
       }
       if (pts.length < 4) continue;
-      const lane = { id: streets.length, name: '', pts: [pts[0], pts.at(-1)], cls: 1, width: ROAD_WIDTH[tl] * 0.55, built: S.founded + S.age * 0.5 * rng.next(), parent: -1 };
+      const lane = { id: streets.length, name: '', pts: [pts[0], pts.at(-1)], cls: 1, width: std.lane.width, built: S.founded + S.age * 0.5 * rng.next(), parent: -1 };
       streets.push(lane); rasterise(lane.pts, 1, lane.width);
       for (let i = 0; i < street.length; i++) if (street[i] && buildable[i]) buildable[i] = 0;
       split++;
@@ -533,8 +647,27 @@ function graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, m
   // ground that is water or a reserved precinct cannot take blocks
   const isWater = (x, y) => { const i = grid.at(x, y); return i < 0 || water[i] > 0 || reserved[i] > 0; };
   const slopeAt = (x, y) => slope[grid.near(x, y)];
-  const res = facesToBlocks(graph, streets, { realStreets: streets.length, width, height, margin: cs * 1.2, isWater, slopeAt, buildableSlope, minArea: 40, maxFace: Math.PI * plan.R * plan.R * 1.8, maxArea, laneWidth: ROAD_WIDTH[tl] * 0.55, jitter: () => rng.next() });
+  const res = facesToBlocks(graph, streets, { realStreets: streets.length, width, height, margin: cs * 1.2, isWater, slopeAt, buildableSlope, minArea: 40, maxFace: Math.PI * plan.R * plan.R * 1.8, maxArea, laneWidth: standard('lane', tl).width, jitter: () => rng.next() });
+  // A lane is cut within its block, which stops short of the streets round it by their half-widths: carry each end on to
+  // the way it should meet (an earlier lane counts), or the lane would be a piece of street joined to nothing.
+  // (reach: far enough to span the widest street, met at a slant)
+  const laneReach = standard('arterial', tl).width * 2;
+  const meet = (from, back) => {
+    const dx = from[0] - back[0], dy = from[1] - back[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    let best = null, bt = Math.max(32, laneReach);
+    for (const e of graph.edges) {
+      if (e.cls === 0) continue; // the town's edge is not a street
+      const a = graph.nodes[e.a], b = graph.nodes[e.b], ex = b.x - a.x, ey = b.y - a.y, det = ux * ey - uy * ex;
+      if (Math.abs(det) < 1e-9) continue;
+      const t = ((a.x - from[0]) * ey - (a.y - from[1]) * ex) / det, s = ((a.x - from[0]) * uy - (a.y - from[1]) * ux) / det;
+      if (t > -1 && t < bt && s >= -0.02 && s <= 1.02) { bt = t; best = [from[0] + ux * t, from[1] + uy * t]; }
+    }
+    return best && !isWater(best[0], best[1]) ? best : from;
+  };
   for (const l of res.lanes) { // a lane is a street like any other: it joins the graph so lots can front it
+    const ends = [meet(l.pts[0], l.pts[1]), meet(l.pts[1], l.pts[0])];
+    if (ends[0] === l.pts[0] && ends[1] === l.pts[1]) continue; // it reaches no street at either end: no lane at all
+    l.pts = ends;
     const st = { id: streets.length, name: `${lang.name()} ${rng.pick(STREET_WORDS)}`, pts: l.pts, cls: 1, width: l.width, built: S.founded + S.age * 0.5 * rng.next(), parent: -1 };
     streets.push(st);
     const a = graph.nodes.length; graph.nodes.push({ x: l.pts[0][0], y: l.pts[0][1], edges: [] }, { x: l.pts[1][0], y: l.pts[1][1], edges: [] });
