@@ -277,7 +277,10 @@ function planPort(plan, S, o) {
   const shoreAt = (u) => { for (let v = -cs * 3; v <= cs * 3; v += cs / 4) if (!waterAt(sx0 + tx * u - ox * v, sy0 + ty * u - oy * v)) return v; return 0; };
   const offs = []; for (let i = 0; i < 12; i++) offs.push(shoreAt(-len / 2 + (len * (i + 0.5)) / 12));
   offs.sort((p, q) => p - q);
-  const shift = offs[Math.floor(offs.length / 2)];
+  const median = offs[Math.floor(offs.length / 2)];
+  // sliding must not carry the yard across a road or a railway: the place first chosen was clear of them
+  const slid = { x: sx0 - ox * (median + dep / 2), y: sy0 - oy * (median + dep / 2), w: len, h: dep, a: Math.atan2(ty, tx) };
+  const shift = o.blocksRoad(slid) ? 0 : median;
   const cx = sx0 - ox * shift, cy = sy0 - oy * shift;
   const a = Math.atan2(ty, tx), inx = -ox, iny = -oy; // inland unit vector
   // local frame: u along the quay (centred), v inland from the quay edge; the precinct is len × dep

@@ -5,13 +5,12 @@ import { PlanetMap, OVERLAYS } from '../render/planet-map.js';
 import { availableLayers, layerById, MONTHS } from '../render/layers.js';
 import { ATMOSPHERE, TEMPERATURE, BIOSPHERE, POPULATION, TECH, TAGS, tagByName } from '../data/swn.js';
 import { WWN } from '../world/wwn.js';
-import { planRoute } from '../world/transport.js';
-import { roadRoute, describeCrossings } from '../network/query.js';
+import { initRoutes, routePlanner, routeEnds, clearRoute } from './routes.js';
 import { cellInspector, townInspector, worldOverview } from './inspect-planet.js';
 import { marketBlock } from './market-blocks.js';
 import { BIOMES } from '../data/earth.js';
 import { fmtCompact, fmtInt, DEG } from '../kernel/math.js';
-import { fmtLatLon, formatAddress, parseAddress, addressVec } from '../kernel/hexgrid.js';
+import { fmtLatLon, formatAddress, parseAddress, addressVec, llToVec } from '../kernel/hexgrid.js';
 import { townPosition } from '../surface/siting.js';
 import { openSettlementForTown, townEntry, buildTown, inspectTownPart } from './settlement-view.js';
 import { FILLS } from '../render/town-paint.js';
@@ -44,6 +43,7 @@ export function initWorldView() {
   townPanel = h('div', { class: 'floatpanel', style: { top: '10px', right: '10px', width: '220px', display: 'none' } });
   canvas.parentElement.append(townPanel);
   map = new PlanetMap(canvas, { onHover, onClick, getTown, onTowns: showTownPanel });
+  initRoutes(map);
   new ResizeObserver(() => map.resize()).observe(canvas);
 
   buildRail();
@@ -167,6 +167,13 @@ function renderLegend() {
 
 /* ---------- map events ---------- */
 
+/** A part of a town as a journey's end is named: its address where it has one. */
+function partName(entry, hit) {
+  const { plan, S } = entry, b = hit.type === 'building' ? plan.buildings[hit.index] : null;
+  const part = b?.number && b.street >= 0 ? `${b.number} ${plan.streets[b.street]?.name ?? ''}` : hit.type === 'street' || hit.type === 'place' || hit.type === 'building' ? townPartText(entry, hit).split(' · ')[0] : 'a spot';
+  return `${part}, ${S.name}`;
+}
+
 /** A few words for a part of a town under the pointer. */
 function townPartText(entry, hit) {
   const { plan, S } = entry;
@@ -210,19 +217,20 @@ function onClick(p, e, cityId, town) {
       pinned = { town: id }; app.townId = id; map.selection = id; map.hex = null;
       map.townStyle.selected = town.hit.type === 'ground' ? null : { town: id, hit: town.hit };
       inspectTownPart(town.hit, entry, inspEl);
+      if (p) inspEl.append(routeEnds({ point: llToVec(p.lat, p.lon), name: partName(entry, town.hit) }));
       map.invalidate();
       return;
     }
   }
   if (cityId !== null && cityId !== undefined) { pinned = { city: cityId }; app.townId = cityId; map.selection = cityId; showTown(W.cities[cityId]); map.invalidate(); return; }
   if (!p) return;
-  pinned = { cell: p.cell }; map.selection = null; showCell(p.cell, p); map.hex = p.hex; map.focus = null; map.invalidate();
+  pinned = { cell: p.cell }; map.selection = null; showCell(p.cell, p); inspEl.append(routeEnds({ point: llToVec(p.lat, p.lon), name: fmtLatLon(p.lat, p.lon) })); map.hex = p.hex; map.focus = null; map.invalidate();
 }
 
 function showCell(c, at) { const W = simulated(); if (W) clear(inspEl, cellInspector(W, c, at)); }
 function showTown(town) {
   const W = simulated(); if (!W || !town) return;
-  clear(inspEl, townInspector(W, town, { onOpen: () => openSettlementForTown(app.worldId, town.id), onZoom: () => map.goToPoint(...townPosition(W, town), 4000) }));
+  clear(inspEl, townInspector(W, town, { onOpen: () => openSettlementForTown(app.worldId, town.id), onZoom: () => map.goToPoint(...townPosition(W, town), 4000) }), routeEnds({ town: town.id, name: town.name }));
 }
 function showDefault() {
   const W = simulated(), w = currentWorld();
@@ -235,31 +243,13 @@ function showDefault() {
   }));
 }
 
-/** A route planner between two of the planet's settlements, drawn on the map. */
-function routePlanner(W) {
-  const opts = W.aliveCities.slice(0, 60).map((c) => h('option', { value: c.id }, c.name));
-  const a = h('select', opts.map((o) => o.cloneNode(true))), b = h('select', opts.map((o) => o.cloneNode(true)));
-  if (b.options.length > 1) b.selectedIndex = 1;
-  const out = h('div', { class: 'small', style: { marginTop: '6px' } });
-  const go = () => {
-    const A = W.cities[+a.value], B = W.cities[+b.value];
-    const road = roadRoute(W, A.id, B.id);
-    const r = road ?? planRoute(W, W.params, A.cell, B.cell, 'any');
-    // by road where there is one, along the road itself; otherwise across country, hex by hex
-    map.route = road?.points ?? r?.path.map((c) => [W.grid.x[c], W.grid.y[c], W.grid.z[c]]) ?? null; map.invalidate();
-    const time = (hours) => (hours < 48 ? `${hours.toFixed(1)} hours` : `${(hours / 24).toFixed(1)} days`);
-    out.replaceChildren(r ? h('div', h('b', `${A.name} → ${B.name}`), h('div', road ? `${fmtInt(r.km)} km by road · ${time(r.hours)}${describeCrossings(r.crossings) ? ` · ${describeCrossings(r.crossings)}` : ''}` : `${fmtInt(r.km)} km across country · ${time(r.hours)} · about ${r.expectedEncounters} encounter(s), ${Math.round(r.encounterChancePerDay * 100)}% chance each day`)) : h('span', { class: 'down' }, 'No route.'));
-  };
-  return h('section', h('div', { class: 'sectitle' }, 'Route planner'), h('div', { class: 'row' }, a, b), h('div', { class: 'row tight' }, h('button', { class: 'btn sm', onclick: go }, 'Plan'), h('button', { class: 'btn sm ghost', onclick: () => { map.route = null; map.invalidate(); out.replaceChildren(); } }, 'Clear')), out);
-}
-
 /* ---------- world selection ---------- */
 
 function onSelect() {
   if (!map) return;
   const w = currentWorld(), W = simulated(), id = w?.id;
   if (map.worldId !== id || map.W !== W) {
-    map.worldId = id; map.setWorld(W); pinned = null; map.selection = null; map.focus = null; map.route = null; hoverCell = '';
+    map.worldId = id; map.setWorld(W); pinned = null; map.selection = null; map.focus = null; clearRoute(); hoverCell = '';
     yearSel.disabled = !W?.founded;
     if (W?.founded) { yearSel.min = W.founded; yearSel.max = W.endYear; yearSel.value = W.endYear; yearLbl.textContent = W.endYear; } else yearLbl.textContent = '—';
     const list = W ? availableLayers(W) : [];

@@ -31,7 +31,7 @@ export class StreetIndex {
   }
 
   /**
-   * @param {boolean} real ignore the virtual ring that closes the town's edge (it is not a street anyone fronts)
+   * @param {boolean} real only streets anyone fronts: not the virtual ring that closes the town's edge, nor a railway
    * @returns {{d: number, edge: object, x: number, y: number} | null}
    */
   nearest(x, y, radius = 120, real = false) {
@@ -44,7 +44,7 @@ export class StreetIndex {
           if (Math.max(Math.abs(xx - cx), Math.abs(yy - cy)) !== r) continue;
           for (const i of this.grid.get(`${xx},${yy}`) ?? []) {
             const e = graph.edges[i];
-            if (real && e.cls === 0) continue;
+            if (real && (e.cls === 0 || e.rail)) continue;
             const h = nearestOnSegment(x, y, [graph.nodes[e.a].x, graph.nodes[e.a].y], [graph.nodes[e.b].x, graph.nodes[e.b].y]);
             if (!best || h.d < best.d) best = { d: h.d, edge: e, x: h.x, y: h.y };
           }

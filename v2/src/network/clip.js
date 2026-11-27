@@ -39,7 +39,8 @@ function clipSegment(p, q, x0, y0, x1, y1) {
 
 /**
  * Roads inside the frame, ferry crossings left out (a ferry is not a street).
- * @returns {{pts:number[][], cls:number, label:string}[]}
+ * Each piece says which stretch of which stored road it is (`link`), so a town's main street and the planet's road are one thing.
+ * @returns {{pts:number[][], cls:number, label:string, link:{road:number, from:number, to:number}}[]}
  */
 export function clipRoads(W, town, width, height) {
   const net = W.network;
@@ -51,14 +52,14 @@ export function clipRoads(W, town, width, height) {
     return [width / 2 + ((v[0] * east[0] + v[1] * east[1] + v[2] * east[2]) / d) * Rm, height / 2 - ((v[0] * north[0] + v[1] * north[1] + v[2] * north[2]) / d) * Rm];
   };
   const out = [];
-  for (const edge of net.roads) {
+  for (const [index, edge] of net.roads.entries()) {
     const n = edge.points.length / 3, ferries = edge.structures.filter((q) => q.type === 'ferry');
-    let run = 0, piece = null;
+    let run = 0, piece = null, opened = 0, closed = 0;
     const flush = () => {
       if (piece && piece.length > 1) {
         // name the road for where it leads: onward from whichever end of the edge is farther from this town
         const end = dist(net.roadNodes[edge.a].p, c) > dist(net.roadNodes[edge.b].p, c) ? edge.a : edge.b;
-        out.push({ pts: piece, cls: edge.cls, end, edge });
+        out.push({ pts: piece, cls: edge.cls, end, edge, link: { road: index, from: opened, to: closed } });
       }
       piece = null;
     };
@@ -77,8 +78,9 @@ export function clipRoads(W, town, width, height) {
       if (!spans.length) { flush(); continue; }
       for (const [u, v] of spans) {
         const start = [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u], stop = [p[0] + (q[0] - p[0]) * v, p[1] + (q[1] - p[1]) * v];
-        if (!piece || Math.hypot(piece.at(-1)[0] - start[0], piece.at(-1)[1] - start[1]) > 0.5) { flush(); piece = [start]; }
+        if (!piece || Math.hypot(piece.at(-1)[0] - start[0], piece.at(-1)[1] - start[1]) > 0.5) { flush(); piece = [start]; opened = from + len * u; }
         piece.push(stop);
+        closed = from + len * v;
         if (v < 1 - 1e-9) flush();
       }
     }

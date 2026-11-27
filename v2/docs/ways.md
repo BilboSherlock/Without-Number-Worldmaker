@@ -12,7 +12,11 @@ Roads, tracks, railways, guideways and streets, built to stated rules. This is t
 | `src/network/roads.js` | Where each planet road runs: routed over the terrain, then aligned to its standard. |
 | `src/surface/field.js` | The ground carries the road: formation, cuttings and embankments close in; decks over bridges and viaducts. |
 | `src/render/way-paint.js` | Drawing planet ways at any scale, in the colours town streets use. |
-| `src/settlement/plan.js` | Street rules in towns. |
+| `src/settlement/plan.js` | Street and railway rules in towns. |
+| `src/ways/graph.js` | One graph of every way, and journeys over it. |
+| `src/ways/damage.js` | What the world's wars and disasters break, and until when. |
+| `src/world/events.js` | Reading the history: which towns an event reached and what it did. |
+| `src/ui/routes.js` | Choosing journeys on the surface map. |
 
 ## What a planet road is
 
@@ -28,6 +32,41 @@ The profile follows the ground exactly wherever the ground is within the grade. 
 - Streets filling a gap leave the street they spring from near square to it.
 - Pieces cut off from the main network are joined to it (by a bridge where water lies between) or dropped if stubs.
 - Lanes through large blocks are carried on to the streets they meet.
+
+## Railways in towns
+
+A railway or guideway keeps its own right of way. It is not a street: nothing fronts it, no street branches off it, runs along it or ends on it, and no building stands within its corridor. Streets that meet it well off its direction cross it on the level; others stop short. A town with only a railway still gets its own local roads.
+
+## One graph
+
+`waysOf(W)` gives the graph of a world as it stands; `route(from, to, {year})` takes `{town}` or `{point}` at each end.
+
+- Planet roads are its edges and junctions.
+- A planned town is spliced in. Each of its main streets that is a planet road says which stretch of which road it is (`street.link`), so the planet edge is replaced by that very line, broken where streets meet it.
+- A town not yet planned is crossed on the planet road. Planning it later refines the graph without moving the way through.
+- Trains are boarded only at stations (in towns not yet planned, at the town). Each line is cut at its platform.
+- Time: speeds by tech level from the standards (below). Journeys are chosen by the time that passes, nights included; the hours under way are told too. Climbing costs an hour for every 600 m on foot or by cart (Naismith's rule); fords delay only those.
+- A way is closed before the year it was built, and while it is broken.
+
+To extend it, add edges with a length, a class, times each way and a year: bus lines or canals need no other change.
+
+## Speeds
+
+Km/h while under way, stops included. Road travellers halt for the night (8 hours a day on foot or by cart, 10 to 12 with motors); trains, guideways, ships and aircraft do not.
+
+| Tech level | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| Road | 4.2 | 5 | 15 | 60 | 90 |
+| Track | 2.6 | 3.2 | 8 | 25 | 30 |
+| Railway | | | 35 | 90 | 120 |
+| Maglev | | | | | 300 |
+| Sea | 4.5 | 6 | 14 | 22 | 30 |
+
+The same figures set the access field (hours to the starport), how much each class of way eases travel while the history builds the network, and how far trade reaches in each age.
+
+## War and disaster
+
+The history's wars and disasters name the towns they reached. Each kind can break only what it plausibly would, near those towns, more often the more severe it was: floods take bridges and fords; earthquakes bridges, viaducts and tunnels; landslides deep cuttings and tunnels; wars bridges and viaducts. Repairs take about 8 years at TL0 and 1 at TL4. A broken way is closed, crossed out on the map and named in the town's panel; a journey goes round it and says so, or says the road is cut. Nothing is decided by dice at view time, so a world always has the same damage in the same year.
 
 ## Measured
 
@@ -46,11 +85,12 @@ Over the sweep's 148 towns the same rules leave 15 to 20% less street in towns a
 
 In rough order of what they would unlock:
 
-1. **One graph.** Town streets are not part of the world's network: routes stop at the town's edge, and a street has no identity outside its plan. The next step is one graph of ways from highway to lane, with the town planner adding to it.
-2. **Streets have no profile.** They follow the ground, turned along contours, but are not graded; no steps, retaining walls or street bridges beyond the main ways.
+1. **No traffic loads the graph**, and damage does not act back on the history: a cut town grows no slower.
+2. **One corridor, one way.** A road link that shares a railway's line has no road beside the rails; inside a town it is rail only.
 3. **Open-country routes are coarse.** They are chosen on hexes about 3.4 km across, then aligned. Where the ground is rough the engine cuts and tunnels; it does not yet lengthen the route into switchbacks.
 4. **Junctions are points.** Where planet roads meet there is no junction layout, and ways that cross do not know each other.
-5. **Rail in towns** is still drawn as the main street it enters by, not as a line beside it.
-6. **Beyond the central quarter** of a great city there are no streets.
-7. **Land does not answer back.** Embankments do not dam water, and roads do not move with erosion or disaster.
-8. A road shown in an early year has today's class.
+5. **Beyond the central quarter** of a great city there are no streets.
+6. **Land does not answer back.** Embankments do not dam water, and roads do not move with erosion.
+7. A road shown in an early year has today's class.
+
+Streets have no height profile of their own. It was measured: they exceed their grade on under 0.1% of their length, because towns stand on gentle ground and streets turn along contours.

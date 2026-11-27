@@ -2,6 +2,7 @@
  * Painting a town plan. Every view of a town (the surface map, the globe, the town page) draws it through here, into a
  * context whose transform maps plan metres to pixels, so a town looks the same and shows the same things wherever it is seen.
  */
+import { PAVING } from './way-paint.js';
 import { clamp, TAU } from '../kernel/math.js';
 import { rgb, ramp } from './layers.js';
 import { TOWN } from '../surface/towns.js';
@@ -175,7 +176,7 @@ export function paintPlan(ctx, plan, S, o) {
     const least = k < 0.12 ? 3 : k < 0.3 ? 2 : 1;
     for (const pass of [0, 1]) {
       for (const st of plan.streets) {
-        if (st.built > year || st.cls < least) continue;
+        if (st.built > year || st.cls < least || st.rail) continue;
         ctx.strokeStyle = pass === 0 ? 'rgba(30,26,22,.85)' : st.cls === 3 ? '#e8d9b0' : st.cls === 2 ? '#d9cba5' : '#c9bd9a';
         ctx.lineWidth = Math.max(st.width + (pass === 0 ? 2.2 : 0), (pass === 0 ? 2.2 : 1.2) / k);
         ctx.beginPath(); trace(ctx, st.pts); ctx.stroke();
@@ -183,6 +184,18 @@ export function paintPlan(ctx, plan, S, o) {
           ctx.save(); ctx.strokeStyle = 'rgba(60,50,40,.85)'; ctx.lineWidth = Math.max(st.width * 0.9, 1 / k); ctx.setLineDash([Math.max(1.4, 1 / k), Math.max(1.4, 1 / k)]); ctx.stroke(); ctx.restore();
         }
       }
+    }
+    // the railway goes over the streets it meets: its ballast and rails, or the guideway
+    for (const st of plan.streets) {
+      if (!st.rail || st.built > year) continue;
+      const line = (colour, width, dash = []) => { ctx.strokeStyle = colour; ctx.lineWidth = Math.max(width, 0.8 / k); ctx.setLineDash(dash); ctx.stroke(); };
+      const bed = Math.max(st.width - 6, 2.5 / k);
+      ctx.lineCap = 'butt';
+      ctx.beginPath(); trace(ctx, st.pts);
+      line('rgba(30,26,22,.85)', bed + 2.2); line(PAVING[st.rail], bed);
+      if (st.rail === 'maglev') line('#ffffff', bed * 0.18);
+      else { line('#2e2a26', bed * 0.55, [0.8, 1.2]); line('#c9c2b4', bed * 0.12); }
+      ctx.setLineDash([]); ctx.lineCap = 'round';
     }
     if (L.has('lots') && k * 8 > 4) {
       ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = (0.5 / k) * dpr;

@@ -96,6 +96,8 @@ export function runHistory(W, P, rng, noise) {
   const rootLang = new Language(rng.fork('lang'));
   const log = [];
   const say = (year, type, text, extra = {}) => log.push({ year: Math.round(year), type, text, ...extra });
+  // the history is stepped some years at a time: what happens in a step happens somewhere within it, not all in its last year
+  const within = (year, key, notBefore = -Infinity) => Math.max(notBefore, year - ((Math.imul(key + 1, 0x9e3779b1) ^ Math.imul(Math.round(year), 0x85ebca6b)) >>> 0) % dt);
 
   /* --- the world's own scaffolding: coarse blocks for catchment assignment --- */
   const coarse = new HexSphereGrid(Math.min(5, g.level), g.R), nb = coarse.N;
@@ -320,19 +322,19 @@ export function runHistory(W, P, rng, noise) {
       for (const d of rollDisasters(W, P, rng, c.cell, dt)) {
         const loss = d.severity * (tech >= 3 ? 0.08 : 0.16);
         c.total *= 1 - loss;
-        say(year, 'disaster', `${d.kind} strikes ${c.name}${loss > 0.06 ? ' with great loss of life' : ''}.`, { city: c.id, hazard: d.key, severity: d.severity });
+        say(within(year, c.id, c.founded), 'disaster', `${d.kind} strikes ${c.name}${loss > 0.06 ? ' with great loss of life' : ''}.`, { city: c.id, hazard: d.key, severity: d.severity });
         if (d.severity > 0.92 && tech <= 2 && c.total < 3000) kill(c, year, d.kind.toLowerCase());
       }
     }
     if (alive.length && rng.chance(0.012 * dt * (1 + alive.length / 40))) {
       const epi = rng.pick(alive), sev = 0.05 + rng.next() * 0.2 * (tech < 3 ? 1.4 : 0.6);
-      let hit = 0;
-      for (const c of alive) if (g.gc(c.cell, epi.cell) < 1800) { c.total *= 1 - sev * (c === epi ? 1.4 : 0.7); hit++; }
-      say(year, 'plague', `A plague breaks out at ${epi.name} and reaches ${hit} settlement${hit === 1 ? '' : 's'}; about ${Math.round(sev * 100)}% of the afflicted die.`, { city: epi.id });
+      const hit = [];
+      for (const c of alive) if (g.gc(c.cell, epi.cell) < 1800) { c.total *= 1 - sev * (c === epi ? 1.4 : 0.7); hit.push(c.id); }
+      say(year, 'plague', `A plague breaks out at ${epi.name} and reaches ${hit.length} settlement${hit.length === 1 ? '' : 's'}; about ${Math.round(sev * 100)}% of the afflicted die.`, { city: epi.id, towns: hit, severity: sev });
     }
     if (P.fx?.doom && rng.chance(0.08 * dt / 10)) {
       for (const c of alive) c.total *= 0.62;
-      say(year, 'doom', 'The recurring catastrophe strikes the world again and the cities lose nearly half their people.');
+      say(year, 'doom', 'The recurring catastrophe strikes the world again and the cities lose nearly half their people.', { towns: alive.map((c) => c.id), severity: 0.8 });
     }
     politics(year);
   }
@@ -389,9 +391,10 @@ export function runHistory(W, P, rng, noise) {
         const take = lc.length <= 2 ? lc : lc.slice(0, 1 + (rng.chance(0.35) ? 1 : 0));
         for (const c of take) { c.polity = win.id; c.total *= 0.94; }
         for (const c of cities) if (c.alive && (c.polity === win.id || c.polity === lose.id)) c.total *= 0.97;
-        const war = { start: Math.round(year - dur), end: Math.round(year), a: a.id, b: b.id, winner: win.id, cause, taken: take.map((c) => c.id) };
+        const fought = within(year, wars.length, Math.max(0, ...take.map((c) => c.founded)));
+        const war = { start: Math.round(fought - dur), end: Math.round(fought), a: a.id, b: b.id, winner: win.id, cause, taken: take.map((c) => c.id) };
         wars.push(war); a.wars.push(wars.length - 1); b.wars.push(wars.length - 1);
-        say(year, 'war', `${win.name} defeats ${lose.name} in a war over ${cause}${take.length ? `, taking ${take.map((c) => c.name).join(' and ')}` : ''}.`, { polity: win.id });
+        say(fought, 'war', `${win.name} defeats ${lose.name} in a war over ${cause}${take.length ? `, taking ${take.map((c) => c.name).join(' and ')}` : ''}.`, { polity: win.id, towns: war.taken, severity: Math.min(0.9, 0.3 + dur * 0.07) });
         if (!lc.some((c) => c.polity === lose.id && c.alive)) { lose.alive = false; lose.ended = Math.round(year); say(year, 'conquest', `${lose.name} ceases to exist.`, { polity: lose.id }); }
         lose.stability = clamp(lose.stability - 0.1, 0.05, 1); win.stability = clamp(win.stability + 0.02, 0.05, 1);
       }
@@ -409,7 +412,7 @@ export function runHistory(W, P, rng, noise) {
     if (P.civilWar && year >= mid && year - dt < mid) {
       const big = polities.filter((p) => p.alive).sort((a, b) => strengthOf(b.id) - strengthOf(a.id))[0];
       const np = big && secede(big, year, true);
-      if (np) { wars.push({ start: Math.round(year), end: null, a: big.id, b: np.id, winner: null, cause: 'a civil war over who rules', taken: [] }); say(year, 'war', `Civil war grips ${big.name}.`, { polity: big.id }); }
+      if (np) { wars.push({ start: Math.round(year), end: null, a: big.id, b: np.id, winner: null, cause: 'a civil war over who rules', taken: [] }); say(year, 'war', `Civil war grips ${big.name}.`, { polity: big.id, towns: [big.capital, np.capital].filter((id) => id >= 0), severity: 0.6 }); }
     }
     if (P.tags?.includes('Cold War') && year >= start + hist * 0.6 && year - dt < start + hist * 0.6 && polities.filter((p) => p.alive).length < 2) {
       const big = polities.filter((p) => p.alive)[0];
@@ -544,7 +547,7 @@ export function runHistory(W, P, rng, noise) {
   for (const p of polities) { p.cities = cities.filter((c) => c.alive && c.polity === p.id).map((c) => c.id); p.pop = p.cities.reduce((s2, id) => s2 + cities[id].total, 0); }
   log.sort((a, b) => a.year - b.year);
   Object.assign(W, {
-    cities, cityOf: city, polities, wars, ruins, cultures, history: log, founded: Math.round(start), historyYears: hist, totalPop: Math.round(total),
+    cities, cityOf: city, polities, wars, ruins, cultures, history: log.sort((a, b) => a.year - b.year), founded: Math.round(start), historyYears: hist, totalPop: Math.round(total),
     pop, owner, culture, terrDist: terr?.dist ?? null, patronName, startYear: start, endYear: end, targetPop: target, alienWorld, techNow: tlNow,
   });
   W.aliveCities = aliveCities;

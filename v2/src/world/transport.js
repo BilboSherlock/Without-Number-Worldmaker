@@ -5,8 +5,9 @@
  * gravity model; the traffic each stretch carries decides its class (track, road, railway, maglev, bounded by tech level).
  * Ships link ports over water, helped or hindered by the prevailing wind; air and shuttle links join the great cities.
  * Travel time to the starport yields the access field and the share of the population the starport can reach, which the
- * economy pays for. Paces follow Worlds Without Number travel (about 30–40 km a day on foot) and SWN vehicle limits.
+ * economy pays for. How fast people travel, by tech level, is set in ways/standards.js.
  */
+import { pace, daysFactor } from '../ways/standards.js';
 import { MinHeap } from '../kernel/heap.js';
 import { clamp, smoothstep } from '../kernel/math.js';
 import { BIOME } from '../data/earth.js';
@@ -15,8 +16,9 @@ import { riverWidth, navigableWidth } from '../network/geometry.js';
 import { surfaceOf } from '../surface/field.js';
 
 export const ROAD_CLASSES = ['none', 'track', 'road', 'railway', 'maglev'];
-/** Effective speeds in km/h, rests included. */
-export const SPEEDS = { offroad: 1.6, mountain: 0.8, track: 2.6, road: 4.2, railway: 55, maglev: 160, sea: 8.5, river: 6, air: 480, shuttle: 1800 };
+/** The hours that pass over a kilometre by one way of travelling, nights and halts included. */
+const hoursPerKm = (mode, tl) => daysFactor(mode, tl) / pace(mode, tl);
+const CLASS_MODE = [null, 'track', 'road', 'railway', 'maglev'];
 
 /** Working arrays for searches, kept per grid: a search touches few of a grid's cells, so they are stamped, not cleared. */
 const workspaces = new WeakMap();
@@ -236,14 +238,11 @@ export function runTransport(W, P, rng) {
   /* access: hours from the starport over every available mode */
   const hours = (a, b, km) => {
     const wa = P.hasOceans && W.elev[a] <= 0, wb = P.hasOceans && W.elev[b] <= 0;
-    if (wa || wb) return (wa && wb) || cities.some((c) => c.cell === a || c.cell === b) ? km / SPEEDS.sea : Infinity;
+    if (wa || wb) return (wa && wb) || cities.some((c) => c.cell === a || c.cell === b) ? km * hoursPerKm('sea', tl) : Infinity;
     const cls = Math.min(T.roadClass[a], T.roadClass[b]);
-    if (cls >= 4) return km / SPEEDS.maglev;
-    if (cls === 3) return km / SPEEDS.railway;
-    if (cls === 2) return km / SPEEDS.road;
-    if (cls === 1) return km / SPEEDS.track;
+    if (cls) return km * hoursPerKm(CLASS_MODE[cls], tl);
     const m = (diff[a] + diff[b]) / 2;
-    return Number.isFinite(m) ? km / (W.slope[b] > 0.06 ? SPEEDS.mountain : SPEEDS.offroad) * Math.max(1, m / 2) : Infinity;
+    return Number.isFinite(m) ? km * hoursPerKm(W.slope[b] > 0.06 ? 'mountain' : 'offroad', tl) * Math.max(1, m / 2) : Infinity;
   };
   T.hours = hours;
   const acc = g.distance([port0.cell], { cost: hours, max: 24 * 40 });
@@ -269,21 +268,20 @@ const countBits = (v) => { let n = 0; while (v) { n += v & 1; v >>= 1; } return 
 
 /**
  * Plan a journey between two cells over land and water: hours, distance and the encounters a party can expect.
- * @param {'land'|'sea'|'any'} mode
+ * @param {'land'|'sea'|'any'|'country'} mode `country` takes no account of roads: for when the road is cut
  */
 export function planRoute(W, P, fromCell, toCell, mode = 'any', rng) {
   const g = W.grid, T = W.transport;
-  const diff = terrainDifficulty(W, P);
+  const diff = terrainDifficulty(W, P), tl = T?.tl ?? W.techNow ?? P.tech;
   const water = (c) => P.hasOceans && W.elev[c] <= 0;
   const cost = (a, b, km) => {
     const wa = water(a), wb = water(b);
     if (mode === 'land' && (wa || wb)) return Infinity;
     if (mode === 'sea' && !(wa && wb)) return Infinity;
-    if (wa || wb) return km / SPEEDS.sea * (wa && wb ? 1 : 1.5);
-    const cls = Math.min(T?.roadClass?.[a] ?? 0, T?.roadClass?.[b] ?? 0);
-    const speed = cls >= 4 ? SPEEDS.maglev : cls === 3 ? SPEEDS.railway : cls === 2 ? SPEEDS.road : cls === 1 ? SPEEDS.track : W.slope[b] > 0.06 ? SPEEDS.mountain : SPEEDS.offroad;
+    if (wa || wb) return km * hoursPerKm('sea', tl) * (wa && wb ? 1 : 1.5);
+    const cls = mode === 'country' ? 0 : Math.min(T?.roadClass?.[a] ?? 0, T?.roadClass?.[b] ?? 0);
     const m = (diff[a] + diff[b]) / 2;
-    return Number.isFinite(m) ? km / speed * (cls ? 1 : Math.max(1, m / 2)) : Infinity;
+    return Number.isFinite(m) ? km * hoursPerKm(CLASS_MODE[cls] ?? (W.slope[b] > 0.06 ? 'mountain' : 'offroad'), tl) * (cls ? 1 : Math.max(1, m / 2)) : Infinity;
   };
   const r = shortestPath(g, fromCell, toCell, cost);
   if (!r) return null;

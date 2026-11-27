@@ -1,4 +1,6 @@
 /** Inspector content for the surface: a map cell, a settlement of the planet, and the world as a whole. */
+import { damageIn, describeDamage } from '../ways/damage.js';
+import { touches } from '../world/events.js';
 import { BELT_NAMES } from '../world/belt-profiles.js';
 import { RURAL, WAYS } from '../ways/standards.js';
 import { h, kv, bar, sparkline, sectionTitle } from '../app/core.js';
@@ -93,12 +95,12 @@ function groundHere(W, at) {
 /** A settlement of the planet: its record and its place in the world, with a button to open its full workspace. */
 export function townInspector(W, town, { onOpen, onZoom }) {
   const g = W.grid, pol = W.polities[town.polity], cul = W.cultures[town.culture];
-  const events = W.history.filter((e) => e.city === town.id).slice(0, 12);
+  const events = W.history.filter((e) => touches(e, town.id)).slice(-14);
   return h('div', { class: 'insp' },
     h('h1', town.name), h('div', { class: 'sub' }, `${town.alive ? `${fmtInt(town.pop)} people` : 'ruin'} · founded ${town.founded}${town.origin ? ` (${town.origin})` : ''}`),
     h('div', { class: 'row tight' }, h('button', { class: 'btn primary', onclick: onOpen }, 'Open settlement'), h('button', { class: 'btn', onclick: onZoom }, 'Show on map')),
     h('div', { class: 'statgrid' }, ...[[fmtCompact(town.pop), 'in the town'], [fmtCompact(town.total), 'in its region'], [town.rank + 1, 'rank']].map(([v, l]) => h('div', { class: 'stat' }, h('b', String(v)), h('span', l)))),
-    kv([['Polity', pol ? `${pol.name} (${pol.government})` : '—'], ['Culture', cul ? `${cul.name}; ${cul.religionName}` : '—'], ['Roles', town.roles.join(', ')], ['Why here', (town.advantages ?? []).join(', ') || 'good land'], ['Connections', connectionsOf(W, town)], ['Facilities', (town.facilities ?? []).join(', ')], ['Location', fmtLatLon(...townPosition(W, town))], ['Hex', formatAddress(addressOf(levelForKm(1, g.R), ...llToVec(...townPosition(W, town))))],
+    kv([['Polity', pol ? `${pol.name} (${pol.government})` : '—'], ['Culture', cul ? `${cul.name}; ${cul.religionName}` : '—'], ['Roles', town.roles.join(', ')], ['Why here', (town.advantages ?? []).join(', ') || 'good land'], ['Connections', connectionsOf(W, town)], ['Roads out of use', damageIn(W).filter((d) => d.town === town.name).slice(0, 4).map(describeDamage).join('; ')], ['Facilities', (town.facilities ?? []).join(', ')], ['Location', fmtLatLon(...townPosition(W, town))], ['Hex', formatAddress(addressOf(levelForKm(1, g.R), ...llToVec(...townPosition(W, town))))],
       ['Peak', town.peak > town.total * 1.05 ? `${fmtCompact(town.peak)} in ${town.peakYear}` : ''], ['Community tag', town.communityTag ? `${town.communityTag.name}: ${town.communityTag.summary}` : ''], ['Starport access', town.access !== undefined && Number.isFinite(town.access) ? `${town.access.toFixed(0)} h` : '']]),
     events.length ? h('section', sectionTitle('Chronicle'), h('ul', { class: 'small' }, events.map((e) => h('li', h('b', String(e.year)), ` ${e.text}`)))) : null);
 }

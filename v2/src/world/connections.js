@@ -6,6 +6,7 @@
  * and ports trade by sea. What a town can reach in turn shapes it: well-joined towns hold more people, and daughter towns
  * prefer to stand by a road. Every link records the year it was built.
  */
+import { pace, daysFactor } from '../ways/standards.js';
 import { clamp } from '../kernel/math.js';
 import { MinHeap } from '../kernel/heap.js';
 import { effortBetween } from './advantage.js';
@@ -16,12 +17,13 @@ const MAX_LAND_KM = 1700;
 const WORTH = 1.6;
 /** How far ships of each age trade, km, by tech level 0 to 4. */
 const SEA_RANGE = [500, 1500, 4000, 9000, 20000];
-/** The effort of a kilometre over each class of way, relative to a track. */
-const EASE = [1, 1, 0.6, 0.25, 0.12];
+/** The effort of a kilometre over each class of way, relative to a track: how long it takes in this age against a track. */
+const easeAt = (tech) => ['track', 'track', 'road', 'railway', 'maglev'].map((mode) => (daysFactor(mode, tech) / pace(mode, tech)) / (daysFactor('track', tech) / pace('track', tech)));
 /** A kilometre by sea costs this share of a kilometre by track. */
 const SEA_EASE = 0.3;
-/** The distance, in effort km, over which trade with a place halves and halves again. */
+/** The distance, in effort km, over which trade with a place halves and halves again, on foot; faster travel carries it farther. */
 const REACH = 200;
+const reachAt = (tech) => REACH * Math.sqrt((pace('track', tech) / daysFactor('track', tech)) / (pace('track', 1) / daysFactor('track', 1)));
 
 export class Connections {
   /**
@@ -71,11 +73,12 @@ export class Connections {
 
   /** Neighbour lists over the ways built so far: town index → [{to, link, cost}]. */
   #graph(towns) {
+    const ease = easeAt(this.tech ?? 0);
     const at = new Map(towns.map((c, i) => [c.id, i])), next = towns.map(() => []);
     for (const link of this.links) {
       const i = at.get(link.a), j = at.get(link.b);
       if (i === undefined || j === undefined) continue;
-      const cost = link.effort * (link.mode === 'sea' ? 1 : EASE[link.cls]);
+      const cost = link.effort * (link.mode === 'sea' ? 1 : ease[link.cls]);
       next[i].push({ to: j, link, cost }); next[j].push({ to: i, link, cost });
     }
     return next;
@@ -114,7 +117,7 @@ export class Connections {
    * @param {(text: string, town: object) => void} [note] told of the works worth recording
    */
   update(year, towns, tech, note) {
-    this.cities = towns;
+    this.cities = towns; this.tech = tech;
     const mass = (c) => this.mass[c.cell];
     const degree = new Map();
     for (const l of this.links) if (l.mode === 'road') { degree.set(l.a, (degree.get(l.a) ?? 0) + 1); degree.set(l.b, (degree.get(l.b) ?? 0) + 1); }
@@ -198,14 +201,14 @@ export class Connections {
 
   /** Traffic on every way, its class by that traffic, and every town's reach of other people. */
   #assess(towns, tech) {
-    const next = this.#graph(towns), raw = [];
+    const next = this.#graph(towns), raw = [], halves = reachAt(tech);
     for (const l of this.links) l.traffic = 0;
     for (let i = 0; i < towns.length; i++) {
       const { dist, via } = this.#from(next, i);
       let reach = 0;
       for (let j = 0; j < towns.length; j++) {
         if (j === i || !Number.isFinite(dist[j])) continue;
-        const pull = towns[j].total / (1 + dist[j] / REACH) ** 2;
+        const pull = towns[j].total / (1 + dist[j] / halves) ** 2;
         reach += pull;
         if (j > i) for (let x = j; via[x]; x = via[x].from) via[x].link.traffic += towns[i].total * pull;
       }

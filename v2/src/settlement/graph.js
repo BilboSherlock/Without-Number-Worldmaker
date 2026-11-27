@@ -47,7 +47,7 @@ export function buildStreetGraph(streets, o) {
       let best = null;
       for (const i of near(p[0], p[1], tol)) {
         const s = segs[i];
-        if (s.st === st) continue;
+        if (s.st === st || s.st.rail) continue; // a street does not end on a railway
         const h = nearestOnSegment(p[0], p[1], A(s), B(s));
         // never onto a stretch over water (a bridge), unless the street already ends in water
         if (h.d <= tol && (!best || h.d < best.d) && !(o.wet?.(h.x, h.y) && !o.wet(p[0], p[1]))) best = { ...h, i };
@@ -86,7 +86,7 @@ export function buildStreetGraph(streets, o) {
       const ek = u < v ? `${u}|${v}` : `${v}|${u}`;
       if (edgeIndex.has(ek)) { const e = edges[edgeIndex.get(ek)]; if (s.st.width > e.width) { e.width = s.st.width; e.street = s.st.id; } continue; }
       edgeIndex.set(ek, edges.length);
-      edges.push({ a: u, b: v, street: s.st.id, width: s.st.width, cls: s.st.cls, live: true });
+      edges.push({ a: u, b: v, street: s.st.id, width: s.st.width, cls: s.st.cls, rail: !!s.st.rail, live: true });
     }
   }
   edges.forEach((e, i) => { nodes[e.a].edges.push(i); nodes[e.b].edges.push(i); });
@@ -160,7 +160,7 @@ export function facesToBlocks(graph, streets, o) {
       const e = f.area < 0 ? edgeOf(half[(n - 2 - i + n) % n]) : edgeOf(half[i]);
       dists.push(e.width / 2 + KERB);
     }
-    const ids = [...new Set(half.map((h) => edgeOf(h).street))].filter((id) => id < o.realStreets);
+    const ids = [...new Set(half.map((h) => edgeOf(h).street))].filter((id) => id >= 0 && id < o.realStreets);
     // drop vertices closer than 40 cm to the last kept one (an edge keeps the width of the street it started on)
     const cp = [pts[0]], cd = [dists[0]];
     for (let i = 1; i < n; i++) if (Math.hypot(pts[i][0] - cp.at(-1)[0], pts[i][1] - cp.at(-1)[1]) >= 0.4) { cp.push(pts[i]); cd.push(dists[i]); }

@@ -54,13 +54,25 @@ Today's roads are those the history built, traced over the terrain oldest first,
 Limits:
 
 - A road shown in an early year has today's class: a railway is not first a track.
-- Disasters and wars do not damage roads, and borders have no timeline.
+- Borders have no timeline.
 - The network is worked out between simulation cells; the exact line is traced afterwards.
 - Ports, industries and town plans do not yet respond to how much trade passes.
 
 ## Step 3, built: ways to design standards
 
 See [ways.md](ways.md): one table of standards for every kind of way, planet roads fitted to their grade with earthworks the ground carries, and street rules in towns.
+
+## Step 4, built: one graph of ways
+
+Planet roads and town streets are one graph, with journeys from door to door and railways on their own right of way through towns. See [ways.md](ways.md).
+
+## Step 5, built: one history
+
+- A planet town's wars and disasters are the world's, and only those; its pages and its plan's damage read the same record. Wars, plagues and catastrophes name the towns they reached.
+- Events are dated within the years each step of the history covers, not all on its last.
+- War and disaster break bridges, viaducts, tunnels, fords and cuttings, which closes roads until repaired.
+- Travel speed follows tech level, in route times and in how the history builds the network.
+- Every settlement houses its people first: homes are at least 80% of the floor in places under 2,000, and 60% in larger ones.
 
 ## Not yet one
 
@@ -98,7 +110,7 @@ Checked against the 23 worlds in the linked vault and the code that reads them.
 
 ## Next steps, in order
 
-1. **Finish the loop.** Trade shaping industries, ports and town plans; disasters and wars cutting roads; borders on the timeline.
+1. **Finish the loop.** Trade shaping industries, ports and town plans; borders on the timeline.
 2. **Whole cities.** Plan the full extent in tiles, built as they come into view, with the same results in any order.
 3. **Rivers carve the land** on the fine mesh, so towns, roads and coasts follow valleys that water made.
 4. **Regions** as areas, from the vault's count, each with its capital, land and economy.

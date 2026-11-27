@@ -6,6 +6,7 @@
  * Profiles: SWN planetary settlement, Distant Lights frontier outpost, WWN regional community, CWN urban city, or a hybrid of
  * modules. Population bands, capacities and coefficients are application estimates, not Without Number rules.
  */
+import { touches, harmOf } from '../world/events.js';
 import { Rng } from '../kernel/rng.js';
 import { Language } from '../kernel/lang.js';
 import { clamp, lerp, roman } from '../kernel/math.js';
@@ -395,11 +396,13 @@ function history(S, input, r, ctx) {
   S.historyMode = mode;
   const age = S.age;
   const state = { pop: Math.max(20, S.pop * (age > 80 ? 0.06 : 0.25)), prosperity: 0.5, stability: 0.65, infra: 0.4, security: 0.4, connectivity: 0.4, dependence: S.dependence, growth: 0.012 };
-  const planetEvents = town && W ? (W.history ?? []).filter((e) => e.city === town.id && e.type !== 'founding') : [];
+  // a planet town's wars and disasters are the world's own, and only those
+  const onPlanet = !!(town && W);
+  const planetEvents = onPlanet ? (W.history ?? []).filter((e) => e.type !== 'founding' && touches(e, town.id)) : [];
   const kindOf = { road: 'economic', disaster: 'disaster', plague: 'disaster', war: 'conflict', secession: 'political', merger: 'political', independence: 'political', conquest: 'conflict', culture: 'social', doom: 'disaster' };
-  for (const e of planetEvents) events.push({ year: e.year, name: e.text, cat: kindOf[e.type] ?? 'social', source: 'planet', cause: e.hazard ?? '' });
+  for (const e of planetEvents) events.push({ year: e.year, name: e.text, cat: kindOf[e.type] ?? 'social', source: 'planet', cause: e.hazard ?? '', harm: harmOf(e), severity: e.severity ?? null });
   if (mode === 'None' || age < 3) { S.events = events; S.popCurve = [[S.founded, Math.round(state.pop)], [year, S.pop]]; S.trend = 'Stable'; S.src.events = 'generated'; return; }
-  const ev = D.EVENTS.filter((e) => !(e.need === 'extraction' && !S.industries.some((i) => /ex|mine|ore/i.test(i))) && !(e.need === 'corporate' && !themes.has('corporate')) && !(e.need === 'seismic' && !themes.has('environment')));
+  const ev = D.EVENTS.filter((e) => !(onPlanet && (e.cat === 'disaster' || e.cat === 'conflict')) && !(e.need === 'extraction' && !S.industries.some((i) => /ex|mine|ore/i.test(i))) && !(e.need === 'corporate' && !themes.has('corporate')) && !(e.need === 'seismic' && !themes.has('environment')));
   const timelineOnly = mode === 'Timeline';
   const stepYears = timelineOnly ? Math.max(5, Math.round(age / 14)) : step;
   const target = S.pop;

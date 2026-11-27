@@ -22,6 +22,31 @@ export const WAYS = {
   lane: { name: 'lane', width: [2.5, 3, 4.1, 6, 8.3], maxGrade: 0.2 },
 };
 
+/**
+ * How fast people travel, km/h while under way, stops included, by tech level 0 to 4: on foot, then carts, then the first
+ * motors and trains, then fast traffic, then the vehicles of a spacefaring age. At TL0 a day of eight hours on a road is the
+ * 30 to 40 km of Worlds Without Number.
+ */
+export const PACE = {
+  offroad: [1.6, 1.8, 2.5, 8, 15],
+  mountain: [0.8, 0.9, 1.2, 3, 8],
+  track: [2.6, 3.2, 8, 25, 30],
+  road: [4.2, 5, 15, 60, 90],
+  street: [4.2, 5, 10, 25, 30],
+  railway: [4.2, 5, 35, 90, 120],
+  maglev: [4.2, 5, 35, 90, 300],
+  sea: [4.5, 6, 14, 22, 30],
+  air: [480, 480, 480, 480, 700],
+  shuttle: [1800, 1800, 1800, 1800, 1800],
+};
+/** Hours a day a traveller is under way; trains, ships and aircraft go round the clock. */
+const HOURS_A_DAY = [8, 8, 10, 12, 12];
+const ALWAYS = new Set(['railway', 'maglev', 'sea', 'air', 'shuttle']);
+
+export const pace = (mode, tech) => PACE[mode][clamp(Math.floor(tech), 0, 4)];
+/** Hours that pass for each hour under way. */
+export const daysFactor = (mode, tech) => (ALWAYS.has(mode) && !(clamp(Math.floor(tech), 0, 4) < 2 && mode !== 'sea') ? 1 : 24 / HOURS_A_DAY[clamp(Math.floor(tech), 0, 4)]);
+
 /** The kind of way behind each class of the planet's network (1 to 4). */
 export const RURAL = ['track', 'track', 'road', 'railway', 'maglev'];
 

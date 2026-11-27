@@ -134,13 +134,16 @@ export function generatePlan(S, ctx) {
   // the widths and grades every street here is built to
   const std = { high: standard('arterial', tl), street: standard('collector', tl), side: standard('local', tl), lane: standard('lane', tl) };
   const mainW = std.high.width;
-  let roads = W && town ? clipRoads(W, town, width, height) : [];
-  if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R });
+  // railways and guideways have their own right of way: they are not streets, nothing fronts them and none branches off them
+  const clipped = W && town ? clipRoads(W, town, width, height) : [];
+  const lines = clipped.filter((r) => r.cls >= 3);
+  let roads = clipped.filter((r) => r.cls < 3);
+  if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R, avoid: lines.map((l) => headingFrom(plan.core, l)).filter(Boolean) });
 
   // sites that take real ground (ports on the shore, landing fields, runways, stations) are placed clear of those roads and
   // their precincts reserved, so the streets grow around them and never across them
-  const exits = roads.map((r) => headingFrom(plan.core, r)).filter(Boolean);
-  const { sites, reserved } = planSites(plan, S, { ctx, water, slope, elev, buildableSlope, rng: rng.fork('sites'), exits, roads, roadWidth: mainW });
+  const exits = [...roads, ...lines].map((r) => headingFrom(plan.core, r)).filter(Boolean);
+  const { sites, reserved } = planSites(plan, S, { ctx, water, slope, elev, buildableSlope, rng: rng.fork('sites'), exits, roads: [...roads, ...lines], roadWidth: mainW });
   plan.sites = sites; plan.reserved = reserved;
   const isReserved = (px, py) => { const i = grid.at(px, py); return i >= 0 && reserved[i] > 0; };
 
@@ -195,11 +198,35 @@ export function generatePlan(S, ctx) {
       }
     }
   };
-  const nearStreet = (px, py, rad) => grid.within(px, py, rad + cs * 0.3, (j) => street[j] > 0);
+  // rail takes ground like a street (nothing is built on it) but is marked apart, so that streets cross it and do not use it
+  const onRail = new Uint8Array(N), railPieces = [];
+  const layRail = (st) => {
+    for (let i = 1; i < st.pts.length; i++) {
+      const [x0, y0] = st.pts[i - 1], [x1, y1] = st.pts[i], len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(len / (cs * 0.5)));
+      railPieces.push({ ax: x0, ay: y0, bx: x1, by: y1, angle: Math.atan2(y1 - y0, x1 - x0) });
+      for (let k = 0; k <= n; k++) grid.within(lerp(x0, x1, k / n), lerp(y0, y1, k / n), Math.max(grid.d * 0.62, st.width / 2), (j) => { if (!water[j] && !reserved[j]) { street[j] = 3; onRail[j] = 1; } }); // a precinct's ground is its own
+    }
+  };
+  const railAt = (px, py) => { const i = grid.at(px, py); return i >= 0 && onRail[i] === 1; };
+  const railAngle = (px, py) => {
+    let best = 0, bd = Infinity;
+    for (const s of railPieces) {
+      const dx = s.bx - s.ax, dy = s.by - s.ay, t = clamp(((px - s.ax) * dx + (py - s.ay) * dy) / (dx * dx + dy * dy || 1), 0, 1), d = Math.hypot(px - s.ax - dx * t, py - s.ay - dy * t);
+      if (d < bd) { bd = d; best = s.angle; }
+    }
+    return best;
+  };
+  const nearStreet = (px, py, rad) => grid.within(px, py, rad + cs * 0.3, (j) => street[j] > 0 && !onRail[j]);
 
   const mains = roads.map((road, i) => {
-    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: road.invented ? Math.max(5, mainW * (W ? 0.55 : 1)) : Math.max(standard(RURAL[road.cls], tl).width, road.cls >= 2 ? mainW : std.side.width), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented };
+    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: road.invented ? Math.max(5, mainW * (W ? 0.55 : 1)) : Math.max(standard(RURAL[road.cls], tl).width, road.cls >= 2 ? mainW : std.side.width), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented, link: road.link };
     streets.push(st); rasterise(st.pts, 3, st.width);
+    return st;
+  });
+  const rails = lines.map((line) => {
+    const guide = line.cls === 4, kind = standard(RURAL[line.cls], tl), opened = W.network.roads[line.link.road]?.built ?? S.founded;
+    const st = { id: streets.length, name: `${lang.name()} ${guide ? 'Guideway' : 'Railway'}`, pts: line.pts, cls: 3, rail: guide ? 'maglev' : 'railway', width: kind.width + 6, built: Math.max(S.founded, opened), main: true, label: line.label ?? '', planet: true, link: line.link };
+    streets.push(st); layRail(st);
     return st;
   });
   // each site's service road runs from its gate to the nearest road already there, not all the way to the centre: the shortest
@@ -220,7 +247,7 @@ export function generatePlan(S, ctx) {
   const sp0 = SPACING[tl] * (0.85 + 0.4 * (1 - S.wealth));
   const loose = tl <= 2 ? 1 : 0.15; // how far a side street strays from square to the one it leaves
   const grow = (from, heading, cls, maxLen, parent, built, through = false) => { // `through`: an avenue crosses what it meets
-    if (isWater(from[0], from[1])) return null; // nothing branches off in mid-bridge
+    if (isWater(from[0], from[1]) || railAt(from[0], from[1])) return null; // nothing branches off in mid-bridge or off the line
     // no street leaves a junction at a sliver to one already there
     let sliver = false;
     piecesNear(from[0], from[1], cs * 1.2 + 2, (s) => { if (between(heading, s.angle) < MIN_JUNCTION * 0.8) sliver = true; });
@@ -239,6 +266,11 @@ export function generatePlan(S, ctx) {
       const nx = x + Math.cos(dir) * step, ny = y + Math.sin(dir) * step;
       if (nx < cs * 2 || ny < cs * 2 || nx > width - cs * 2 || ny > height - cs * 2 || isWater(nx, ny) || isReserved(nx, ny) || !inBuilt(nx, ny)) break;
       if (slopeHere(nx, ny) > buildableSlope * 1.4) break;
+      if (railAt(nx, ny)) { // a street crosses the line well off its direction, at a level crossing, or stops short of it
+        if (between(dir, railAngle(nx, ny)) < MIN_JUNCTION) break;
+        x = nx; y = ny; len += step;
+        continue;
+      }
       if (!through && len > sp0 * 0.35 && nearStreet(nx, ny, cs * 1.6)) {
         // it has reached another street: it ends on it, turning in to meet it square if it would arrive at a sliver
         const hit = nearestPiece(nx, ny, cs * 4 + 12);
@@ -267,6 +299,7 @@ export function generatePlan(S, ctx) {
       for (let k = 1; k <= n && !clipped; k++) clipped = isReserved(lerp(ax, bx, k / n), lerp(ay, by, k / n));
       if (clipped) { pts.length = i; break; }
     }
+    while (pts.length && railAt(pts.at(-1)[0], pts.at(-1)[1])) pts.pop(); // no street ends on the line
     if (pts.length < 2 || len < sp0 * 0.3) return null;
     const st = { id: streets.length, name: '', pts, cls, width: w, built: built ?? S.founded, parent };
     streets.push(st); rasterise(pts, cls, w);
@@ -287,7 +320,7 @@ export function generatePlan(S, ctx) {
   // already goes (straight on, and across), so growth has through streets to hang from
   const gen1 = [];
   const avenues = [];
-  if (R > sp0 * 3 && exits.length) {
+  if (R > sp0 * 3 && exits.length && mains.length) {
     const taken = exits.map(([x, y]) => Math.atan2(y, x)), apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
     for (const turn of [Math.PI, Math.PI / 2, -Math.PI / 2]) {
       const a = taken[0] + turn;
@@ -329,7 +362,7 @@ export function generatePlan(S, ctx) {
     const lengthOf = (st) => st.pts.reduce((a, q, i) => a + (i ? Math.hypot(q[0] - st.pts[i - 1][0], q[1] - st.pts[i - 1][1]) : 0), 0);
     const router = streetRouter({ grid, water, slope, tl, sites, width: std.street.width });
     for (let round = 0; round < 3; round++) {
-      const copy = streets.map((st) => ({ ...st, pts: st.pts.map((p) => [...p]) }));
+      const copy = streets.filter((st) => !st.rail).map((st) => ({ ...st, pts: st.pts.map((p) => [...p]) }));
       const g = buildStreetGraph(copy, { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4) });
       const parent = g.nodes.map((_, i) => i), find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
       for (const e of g.edges) parent[find(e.a)] = find(e.b);
@@ -362,8 +395,8 @@ export function generatePlan(S, ctx) {
         const kept = streets.filter((st) => !drop.has(st.id));
         streets.length = 0;
         for (const st of kept) { st.id = streets.length; streets.push(st); }
-        street.fill(0); laid.clear();
-        for (const st of streets) rasterise(st.pts, st.cls, st.width);
+        street.fill(0); onRail.fill(0); laid.clear(); railPieces.length = 0;
+        for (const st of streets) if (st.rail) layRail(st); else rasterise(st.pts, st.cls, st.width);
       }
       if (!made && !drop.size) return;
     }
@@ -396,7 +429,7 @@ export function generatePlan(S, ctx) {
   // laid-out and modern streets keep square to the high street, whichever way that runs
   const base = exits.length ? Math.atan2(exits[0][1], exits[0][0]) : 0, square = (a) => base + Math.round((a - base) / (Math.PI / 2)) * (Math.PI / 2);
   for (let round = 0; round < 14; round++) {
-    const { dist, from } = grid.distanceField((i) => street[i] > 0);
+    const { dist, from } = grid.distanceField((i) => street[i] > 0 && !onRail[i]);
     const gaps = [];
     for (let i = 0; i < N; i++) {
       if ((grid.qi[i] & 1) || (grid.qj[i] & 1) || !grid.inFrame(i)) continue; // every fourth hex is enough to find gaps
@@ -466,6 +499,7 @@ export function generatePlan(S, ctx) {
     blocks = labelBlocks(grid, buildable, blockId);
   }
   plan.street = street; plan.blockId = blockId;
+  for (const st of rails) st.built = Math.min(st.built, S.year);
   for (const st of streets) if (!st.name) st.name = `${lang.name()} ${rng.pick(STREET_WORDS)}`;
   plan.streets = streets;
   markSteppedLanes(plan, streets, elev, grid, tl);
@@ -531,6 +565,7 @@ export function generatePlan(S, ctx) {
   plan.wall = S.facilities?.some((f) => f.key === 'walls') ? buildWall(plan, blocks, mains, { cs, tl, S }) : null;
   plan.parcels = tl <= 3 && S.industries?.some((i) => /farm|Grain|Herd|food/i.test(i)) ? buildParcels(plan, { grid, rng, water, street, blockId, tl }) : null;
   plan.places = placeFacilities(plan, S, rng);
+  houseThePeople(plan, S);
   assignResidents(plan);
   plan.works = buildWorks(plan, S);
   plan.validation = validatePlan(plan, { index, street });
@@ -580,12 +615,12 @@ function headingFrom(core, road) {
  * Roads for a town the planet gives none. With no planet they run to the frame's edge; a planet town off the road network
  * gets only local tracks that stop short, so nothing appears on the plan that the planet's map would have to show.
  */
-function inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R }) {
+function inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R, avoid = [] }) {
   const { width, height, core } = plan, headings = [];
   const want = rng.int(2, 3);
   for (let t = 0; t < 40 && headings.length < want; t++) {
     const a = rng.next() * Math.PI * 2, hd = [Math.cos(a), Math.sin(a)];
-    if (!headings.some((o) => o[0] * hd[0] + o[1] * hd[1] > 0.5)) headings.push(hd);
+    if (![...headings, ...avoid].some((o) => o[0] * hd[0] + o[1] * hd[1] > 0.5)) headings.push(hd);
   }
   const route = streetRouter({ grid, water, slope, tl, sites: [], width: mainW });
   return headings.map((hd) => {
@@ -640,10 +675,10 @@ function nearestShore(grid, from, water, want, maxM) {
 /** Build the street graph and its blocks; lanes cut across big blocks become streets of the graph too. */
 function graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, maxArea, tl, S, lang, edgeR, reserved }) {
   // the town's edge is a closed virtual street, so streets that run out to it bound blocks instead of leaving the ground open
-  const ring = { id: streets.length, pts: [], width: 0.6, cls: 0, virtual: true, built: S.founded };
+  const ring = { id: -1, pts: [], width: 0.6, cls: 0, virtual: true, built: S.founded };
   for (let k = 0; k <= 96; k++) { const a = (k / 96) * Math.PI * 2, r = edgeR(a); ring.pts.push([plan.core.x + Math.cos(a) * r, plan.core.y + Math.sin(a) * r]); }
   ring.pts[96] = ring.pts[0];
-  const { width, height } = plan, cs = grid.cs, graph = buildStreetGraph([...streets, ring], { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4), wet: (x, y) => water[grid.near(x, y)] > 0 });
+  const { width, height } = plan, cs = grid.cs, graph = buildStreetGraph([...streets, ring], { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4), wet: (x, y) => { const i = grid.near(x, y); return water[i] > 0 || reserved[i] > 0; } }); // no end is moved into water or a precinct
   // ground that is water or a reserved precinct cannot take blocks
   const isWater = (x, y) => { const i = grid.at(x, y); return i < 0 || water[i] > 0 || reserved[i] > 0; };
   const slopeAt = (x, y) => slope[grid.near(x, y)];
@@ -656,7 +691,7 @@ function graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, m
     const dx = from[0] - back[0], dy = from[1] - back[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
     let best = null, bt = Math.max(32, laneReach);
     for (const e of graph.edges) {
-      if (e.cls === 0) continue; // the town's edge is not a street
+      if (e.cls === 0 || e.rail) continue; // neither the town's edge nor a railway is a street
       const a = graph.nodes[e.a], b = graph.nodes[e.b], ex = b.x - a.x, ey = b.y - a.y, det = ux * ey - uy * ex;
       if (Math.abs(det) < 1e-9) continue;
       const t = ((a.x - from[0]) * ey - (a.y - from[1]) * ex) / det, s = ((a.x - from[0]) * uy - (a.y - from[1]) * ux) / det;
@@ -833,11 +868,13 @@ function applyScars(plan, S, blocks, rng) {
   const core = plan.core, dist = (b) => Math.hypot(b.cx - core.x, b.cy - core.y);
   for (const e of S.events) {
     if (!['disaster', 'conflict'].includes(e.cat) || e.year >= S.year) continue;
-    const rule = SCAR_RULES.find(([rx]) => rx.test(e.name));
-    if (!rule || !rule[1]) continue;
-    const kind = rule[1], alive = blocks.filter((b) => !b.open && (b.firstBuilt ?? b.built) <= e.year - 1 && !b.scar);
+    // the world's events say what they did; invented ones are read by their names
+    const kind = e.source === 'planet' ? e.harm : SCAR_RULES.find(([rx]) => rx.test(e.name))?.[1];
+    if (!kind) continue;
+    const alive = blocks.filter((b) => !b.open && (b.firstBuilt ?? b.built) <= e.year - 1 && !b.scar);
     if (!alive.length) continue;
-    const n = clamp(Math.round(alive.length * (0.03 + 0.08 * rng.next())), 1, 12);
+    const share = e.severity ? 0.01 + 0.14 * e.severity : 0.03 + 0.08 * rng.next();
+    const n = clamp(Math.round(alive.length * share), 1, e.severity ? 60 : 12);
     let pool;
     if (kind === 'fire') pool = alive.slice().sort((a, b) => b.density - a.density || dist(a) - dist(b));
     else if (kind === 'flood') pool = alive.slice().sort((a, b) => a.elev - b.elev);
@@ -901,6 +938,35 @@ function cutLots(plan, S, rng) {
   }
   void S;
   return lots;
+}
+
+/** The least share of a town's floor that is somewhere to live (ports, fields and stations apart), in a small place and a large. */
+const HOMES = { small: 0.8, large: 0.6, upTo: 2000 };
+
+/**
+ * People are housed before anything else is built for them. Where the blocks' uses leave too little of the town to live in,
+ * buildings are turned to homes until there is enough: first the shops, halls and shrines that stand among houses, at the
+ * edge before the centre. A shop in a larger town keeps its trade with a home over it.
+ */
+function houseThePeople(plan, S) {
+  const floor = (b) => (b.area ?? b.w * b.h) * b.storeys, home = (b) => b.use === 'Residential' || b.use === 'Mixed';
+  const own = plan.buildings.filter((b) => !b.site);
+  const all = own.reduce((a, b) => a + floor(b), 0), small = S.pop <= HOMES.upTo, want = all * (small ? HOMES.small : HOMES.large);
+  let homes = own.reduce((a, b) => a + (home(b) ? floor(b) : 0), 0);
+  if (homes >= want) return;
+  const from = (b) => Math.hypot(b.x - plan.core.x, b.y - plan.core.y);
+  const among = (b) => { const d = S.districts[b.district]; return d && (d.use === 'Residential' || d.use === 'Mixed') ? 0 : 1; };
+  const rank = { Commercial: 0, Workshop: 1, Civic: 2, Religious: 2, Military: 3, Utility: 4, Transport: 4, Warehouse: 4, Industrial: 4 };
+  const turn = own.filter((b) => !home(b)).sort((a, b) => (a.facility ? 1 : 0) - (b.facility ? 1 : 0) || (rank[a.use] ?? 4) - (rank[b.use] ?? 4) || among(a) - among(b) || from(b) - from(a));
+  const kept = new Set(); // one of each kind of public and trading building stays as it is while there are others to turn
+  const spare = turn.filter((b) => { if ((rank[b.use] ?? 4) >= 4 || kept.has(b.use)) return true; kept.add(b.use); return false; });
+  for (const b of [...spare, ...turn.filter((x) => !spare.includes(x))]) {
+    if (homes >= want) break;
+    // a facility keeps its work, with people living in it; so does a shop or workshop in a town of any size
+    b.use = b.facility || (!small && (b.use === 'Commercial' || b.use === 'Workshop')) ? 'Mixed' : 'Residential';
+    if (plan.lots?.[b.lot]) plan.lots[b.lot].use = b.use;
+    homes += floor(b);
+  }
 }
 
 /** The simulated population shared out by floor area, so the buildings house the people the world says live here. */

@@ -6,6 +6,7 @@
  * faint broken line, a ferry as dashes on the water. Streets in towns use the same colours (town-paint.js).
  */
 import { pointOf } from '../network/geometry.js';
+import { damageIn } from '../ways/damage.js';
 import { clamp } from '../kernel/math.js';
 
 /** Surface colours, shared with town streets. */
@@ -61,6 +62,17 @@ export function paintWays(ctx, W, proj, dpr, year = Infinity) {
     seen.push({ edge, stride: Math.max(1, Math.floor((proj.mpp * 3) / Math.max(1, spacing))) });
   }
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // a cross where a way is broken and not yet repaired
+  const crosses = () => {
+    const r = (near ? 7 : clamp(overview * 2, 2, 5)) * dpr;
+    ctx.beginPath();
+    for (const d of damageIn(W, year)) {
+      const [x, y, visible] = proj.project(d.p);
+      if (!visible || x < -r || y < -r || x > proj.width + r || y > proj.height + r) continue;
+      ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+    }
+    ctx.setLineDash([]); ctx.strokeStyle = '#1b1b1f'; ctx.lineWidth = 4 * dpr; ctx.stroke(); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 2 * dpr; ctx.stroke();
+  };
   if (!near) {
     for (let cls = 1; cls <= 4; cls++) {
       ctx.strokeStyle = FAR[cls]; ctx.lineWidth = Math.max(0.4, dpr * overview * [0, 0.9, 1.5, 1.7, 2][cls]);
@@ -68,6 +80,7 @@ export function paintWays(ctx, W, proj, dpr, year = Infinity) {
       for (const { edge, stride } of seen) if (edge.cls === cls) trace(ctx, proj, edge, 0, edge.points.length / 3 - 1, stride);
       ctx.stroke();
     }
+    crosses();
     return;
   }
 
@@ -102,4 +115,5 @@ export function paintWays(ctx, W, proj, dpr, year = Infinity) {
     for (const t of tunnels) { ctx.beginPath(); stretch(edge, t, stride); stroke('rgba(120,135,110,.92)', width + 3 * dpr); stroke('rgba(235,225,195,.55)', width * 0.6, [6 * dpr, 6 * dpr]); }
     for (const f of ferries) { ctx.beginPath(); stretch(edge, f, stride); stroke('#3d7fb8', width + 3 * dpr); stroke('rgba(255,255,255,.8)', Math.max(1, width * 0.3), [5 * dpr, 5 * dpr]); }
   }
+  crosses();
 }
