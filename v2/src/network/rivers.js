@@ -3,10 +3,11 @@
  * confluence, lake or mouth. Each edge stores its points, the water surface at them (which only ever falls) and the flow.
  * Everything that draws, carves, sites or plans by a river reads these edges.
  */
-import { cellNode, hashInt, saltOf } from './geometry.js';
+import { hashInt, saltOf } from './geometry.js';
+import { warpOf } from '../surface/drainage.js';
 
 export function buildRivers(W) {
-  const g = W.grid, N = g.N, salt = saltOf(W.params.seed), wet = W.params.hasOceans;
+  const g = W.grid, N = g.N, salt = saltOf(W.params.seed), wet = W.params.hasOceans, warp = warpOf(W);
   const isRiver = (c) => W.riverOrder[c] > 0;
   const donors = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (isRiver(c) && W.flowTo[c] >= 0) donors[W.flowTo[c]]++;
@@ -20,7 +21,7 @@ export function buildRivers(W) {
     }
     const m = cells.length, points = new Float64Array(m * 3), z = new Float64Array(m), flow = new Float32Array(m), order = new Uint8Array(m);
     cells.forEach((c, i) => {
-      points.set(cellNode(g, c, salt), i * 3);
+      points.set(warp.from([g.x[c], g.y[c], g.z[c]]), i * 3); // the cell's centre, bent as the ground is
       // the water surface comes from the flood-filled terrain, and is never allowed to rise along the way
       const floor = wet && W.elev[c] <= 0 ? 0 : Math.max(W.filled[c], 0.3);
       z[i] = i ? Math.min(z[i - 1], floor) : floor;

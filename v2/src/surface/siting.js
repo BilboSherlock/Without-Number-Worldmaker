@@ -15,7 +15,7 @@ function onCoast(S, W, town, centre) {
   if (W.elev[town.cell] <= 0) return null;
   let best = null, bd = Infinity;
   for (const j of seas) {
-    const to = [g.x[j], g.y[j], g.z[j]];
+    const to = S.cellPoint(j);
     const at = (t) => {
       const v = [centre[0] + (to[0] - centre[0]) * t, centre[1] + (to[1] - centre[1]) * t, centre[2] + (to[2] - centre[2]) * t], l = Math.hypot(...v);
       return [v[0] / l, v[1] / l, v[2] / l];
@@ -68,7 +68,7 @@ function onDryGround(S, centre) {
 export function siteTowns(W) {
   const S = surfaceOf(W), g = W.grid;
   for (const town of W.cities ?? []) {
-    const centre = [g.x[town.cell], g.y[town.cell], g.z[town.cell]];
+    const centre = S.cellPoint(town.cell);
     let p = null;
     if (town.coastal && W.params.hasOceans) p = onCoast(S, W, town, centre);
     if (!p && W.riverOrder?.[town.cell]) p = onRiver(S, town);

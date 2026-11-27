@@ -224,6 +224,7 @@ export class WayGraph {
             if (shared !== null) parent[find(nodes[node])] = find(shared);
           }
           if (v - u > SAME) edges.push(planetEdge(link.road, u, v, nodes[from], nodes[to], { name: st.name, town: id, street: st.id }));
+          else parent[find(nodes[from])] = find(nodes[to]); // too short to be an edge: its two ends are one place
           continue;
         }
         const len = Math.hypot(b.x - a.x, b.y - a.y);

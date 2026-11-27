@@ -81,6 +81,20 @@ Planet roads and town streets are one graph, with journeys from door to door and
 - Harbours are longer where more cargo comes by sea, and busy towns give more of themselves to markets and warehouses.
 - War and disaster take part of a town's reach until its ways are repaired, so it holds fewer people for that time. At high tech levels repairs are quick and the loss small.
 
+## Step 7, built: ground grown from its water
+
+The ground below the simulation level is no longer noise with rivers laid over it. It is grown from the drainage (`surface/drainage.js`): at every finer level of the lattice a point is set in each edge, between its two ends where water runs along the edge, and above the lower end elsewhere. So every point has somewhere lower to send its water, valleys branch into valleys, and rivers are the lines already at the bottom. It follows the hierarchical stream method of Kelley, Malin and Nielson (1988), written here on our hex lattice, with the edge rule of Loop subdivision to keep coarse edges from showing and a composed warp to hide the lattice. Climate, lakes, land cover and town siting are read through the same warp.
+
+Measured on squares of country 19 km across (`tests/tools/patches.mjs`): ground that would stand in water if every hollow filled fell from 5 to 27% of a square to under 2%.
+
+What it costs: sampling a view takes about two to four times as long, and a world takes about a quarter longer to generate, mostly in laying roads.
+
+Limits:
+
+- Streams below the river threshold have valleys but no water.
+- Coasts come from the same rule and have no beaches, deltas or cliffs of their own.
+- Erosion is not simulated at this scale: rock, climate and ice do not yet change the shape of valleys.
+
 ## Not yet one
 
 - **The outer city** beyond the central quarter is ground colour only: no streets or buildings. It needs the planner to work in tiles over the whole extent.
@@ -119,7 +133,7 @@ Checked against the 23 worlds in the linked vault and the code that reads them.
 
 1. **Close what the loop leaves open.** Town industries feeding the sector market; river cargo as traffic; borders on the timeline.
 2. **Whole cities.** Plan the full extent in tiles, built as they come into view, with the same results in any order.
-3. **Rivers carve the land** on the fine mesh, so towns, roads and coasts follow valleys that water made.
+3. **Water on the fine ground:** streams, floodplains and deltas; valley shape by rock, rainfall and ice.
 4. **Regions** as areas, from the vault's count, each with its capital, land and economy.
 5. **Tiles in a worker** for all ground drawing.
 6. **The rest of the vault**: the tags that do nothing, seagoing and flying cities.

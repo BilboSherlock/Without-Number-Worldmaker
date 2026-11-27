@@ -8,7 +8,7 @@ Plain ES modules, no build step, no dependencies. **It never writes to your vaul
 python serve.py                 # then open http://localhost:8766
 python serve.py 8800            # another port
 python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
-npm test                        # 111 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
+npm test                        # 116 tests: hex grid, surface, network, town hexes, golden worlds, invariants, parsers, economy, settlements
 ```
 
 ES modules need an HTTP origin, so open the app through `serve.py` rather than from `file://`. The server listens on this machine only, serves with caching off, and gives the page a read-only window onto the vault (`/api/vault/info|stamp|bundle`). Without it, **Choose folder…** (Chrome or Edge) grants the browser read access to the vault instead.
@@ -32,8 +32,8 @@ Every planetary view references the same grid: an icosahedron whose faces carry 
 
 The hexes reference the ground; they do not shape it.
 
-- **Terrain** is the simulation interpolated over the lattice plus fractal relief down to the precision asked for, so a coarser view omits detail and never contradicts it.
-- **Rivers and roads** are vector lines with true widths, subdivided by seeded midpoint displacement. River water only falls downstream, banks contain it, lakes fill to their level.
+- **Terrain** is grown from its drainage (`surface/drainage.js`): each finer level of the lattice sets a point in every edge, between its ends where water runs along it and raised into hillside elsewhere, so valleys branch all the way down to about 12 m and no ground is left without somewhere to drain, lakes apart. A smooth seeded bend hides the lattice. A coarser view omits detail and never contradicts it.
+- **Rivers** run along the valley floors of that ground, drawn through the same bend, with true widths; their water only falls downstream, banks contain it, lakes fill to their level. **Roads** are stored vector lines.
 - **Land cover** is solved hex by hex with wave function collapse: water, ice and cliffs come from the terrain; the rest must be compatible with its neighbours and leans toward its coarser parent hex. Blocks of 16 × 16 have rims fixed by position alone, so the result does not depend on where you looked first. Under 1% of neighbouring pairs break a rule (fixed rim hexes are not solved against each other).
 - **Trees, shrubs, reeds and boulders** appear at true size from about 1.3 m a pixel, placed by a spacing constraint, never in water or on a road.
 - **Ways are built to standards** (`src/ways/`, `docs/ways.md`): widths, grades and curves by kind and tech level; planet roads carry a profile with cuttings, embankments, tunnels, viaducts and bridges that the ground itself shows close in; town streets follow junction and contour rules and make one network.

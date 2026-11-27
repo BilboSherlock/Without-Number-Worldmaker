@@ -2,23 +2,22 @@
  * The continuous surface: what is at any point of a world, at any precision, in true metres.
  *
  * The simulation holds one value per hex of its level; this module turns those into ground that is not quantised to them.
- * Heights are the interpolated simulation plus fractal relief down to the precision asked for (a coarser question omits the
- * finer octaves, so every scale agrees). Rivers and roads are vector lines: each hop of the simulated network is subdivided
- * by seeded midpoint displacement, so the same bend is seen from orbit and from the bank. Constraints are enforced here and
- * therefore hold at every scale: river water surfaces only fall downstream, channels are contained by their banks, lakes fill
- * exactly to their level, and the sea is where the ground lies below zero.
+ * Heights are grown from the simulation's drainage down to the precision asked for (surface/drainage.js): valleys branching
+ * into smaller valleys, with a coarser question giving the same ground with less in it. Rivers run along the bottoms of those
+ * valleys, bent by the same smooth warp as the ground, so the same bend is seen from orbit and from the bank; roads are
+ * stored lines. Constraints are enforced here and therefore hold at every scale: river water surfaces only fall downstream,
+ * channels are contained by their banks, lakes fill exactly to their level, and the sea is where the ground lies below zero.
  *
  * Pure and deterministic: used by the map renderer, the town planner and the worker alike.
  */
 import { Noise } from '../kernel/noise.js';
 import { Rng } from '../kernel/rng.js';
-import { hashInt, unit, saltOf, cellNode, riverWidth, pointOf } from '../network/geometry.js';
+import { hashInt, unit, saltOf, riverWidth, pointOf } from '../network/geometry.js';
+import { Drainage, warpOf } from './drainage.js';
 import { tangentFrame, addressOf, neighboursOf } from '../kernel/hexgrid.js';
 import { clamp, lerp, smoothstep } from '../kernel/math.js';
 
 export const WATER = { NONE: 0, SEA: 1, LAKE: 2, RIVER: 3 };
-/** How far a line may stray from its chord, as a share of the chord's length (all subdivisions together). */
-const REACH = 0.45;
 
 export { hashInt, unit };
 
@@ -29,17 +28,6 @@ function chordDist(p, a, b, out) {
   const ex = px - dx * t, ey = py - dy * t, ez = pz - dz * t;
   out.t = t;
   return Math.sqrt(ex * ex + ey * ey + ez * ez);
-}
-
-/** The displaced midpoint of a hop: perpendicular to the chord, along the ground. */
-function midpoint(a, b, key, wander) {
-  const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, mz = (a[2] + b[2]) / 2;
-  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-  // m × d is tangent to the sphere and at right angles to the chord, with the chord's length
-  const sx = my * dz - mz * dy, sy = mz * dx - mx * dz, sz = mx * dy - my * dx;
-  const k = (unit(hashInt(key, 11)) - 0.5) * 2 * wander;
-  const x = mx + sx * k, y = my + sy * k, z = mz + sz * k, l = Math.hypot(x, y, z);
-  return [x / l, y / l, z / l];
 }
 
 export class Surface {
@@ -60,6 +48,9 @@ export class Surface {
       for (let k = 0; k < 6; k++) { const j = g.nbr[c * 6 + k]; if (j >= 0) m = Math.max(m, Math.abs(W.elev[c] - W.elev[j])); }
       this.relief[c] = clamp(0.28 * Math.min(m, 3000) + (W.crust?.[c] ? 45 : 25), 20, 900);
     }
+    this.warp = warpOf(W);
+    this.drainage = new Drainage(W, this.relief);
+    this.q = [0, 0, 0]; this.sq = [0, 0, 0];
     this.st = { c: [0, 0, 0], w: [0, 0, 0] };
     this.riverIndex = null; this.roadIndex = null;
     this.hit = { t: 0 };
@@ -70,8 +61,14 @@ export class Surface {
 
   /* ---------- interpolation ---------- */
 
-  /** Barycentric stencil of simulation cells round p (a shared object: read it before the next call). */
-  stencil(p) { return this.grid.stencil(p[0], p[1], p[2], this.st); }
+  /**
+   * Barycentric stencil of simulation cells round p (a shared object: read it before the next call). Taken on the lattice,
+   * through the same bend as the ground, so that climate, lakes and land cover stay where the land they describe is.
+   */
+  stencil(p) { const q = this.warp.to(p, this.sq, 600); return this.grid.stencil(q[0], q[1], q[2], this.st); } // what it carries is smooth
+
+  /** The point of the planet a simulation cell's own ground is at. */
+  cellPoint(c) { const g = this.grid; return this.warp.from([g.x[c], g.y[c], g.z[c]]); }
 
   /** Interpolated per-cell field at p. */
   value(field, p, offset = 0) {
@@ -95,26 +92,7 @@ export class Surface {
    * @param {number} res smallest feature wanted, metres
    */
   ground(p, res = 10) {
-    const s = this.stencil(p), W = this.W, n = this.noise;
-    const c0 = s.c[0], c1 = s.c[1], c2 = s.c[2];
-    // smoothed barycentric weights: no creases along the simulation's lattice
-    let a = s.w[0] * s.w[0] * (3 - 2 * s.w[0]), b = s.w[1] * s.w[1] * (3 - 2 * s.w[1]), c = s.w[2] * s.w[2] * (3 - 2 * s.w[2]);
-    const sum = a + b + c;
-    a /= sum; b /= sum; c /= sum;
-    let h = W.elev[c0] * a + W.elev[c1] * b + W.elev[c2] * c;
-    const rough = this.relief[c0] * a + this.relief[c1] * b + this.relief[c2] * c;
-    // fractal relief: wavelengths from one simulation hop down to the precision asked for
-    let lambda = this.spacingM, amp = 1, o = 0;
-    const px = p[0] * this.Rm, py = p[1] * this.Rm, pz = p[2] * this.Rm;
-    const shore = this.wet ? 0.45 + 0.55 * smoothstep(0, rough * 1.4, Math.abs(h)) : 1;
-    while (lambda > res * 2 && o < 24) {
-      const v = n.noise(px / lambda + o * 17.31, py / lambda - o * 5.73, pz / lambda + o * 11.17);
-      // broad octaves are ridged in rough country, which gives crests and valleys rather than lumps
-      const ridged = o < 5 && rough > 200 ? (1 - Math.abs(v)) * 2 - 1.25 : v;
-      h += ridged * rough * amp * 0.62 * (o < 3 ? shore : 1);
-      lambda *= 0.5; amp *= 0.54; o++;
-    }
-    return h;
+    return this.drainage.height(this.warp.to(p, this.q, res), this.drainage.levelFor(res));
   }
 
   /** The lake covering p, if ground of height z there is under one. */
@@ -133,7 +111,7 @@ export class Surface {
   /* ---------- rivers and roads ---------- */
 
   /** The point a river passes through in a cell. */
-  riverNode(c) { return cellNode(this.grid, c, this.salt); }
+  riverNode(c) { return this.cellPoint(c); }
 
   riverWidth(c) { return riverWidth(this.W.discharge[c]); }
 
@@ -151,10 +129,12 @@ export class Surface {
   get rivers() {
     if (!this.riverList) {
       const out = [];
+      const g = this.grid, centre = (c) => [g.x[c], g.y[c], g.z[c]];
       for (const edge of this.W.network?.rivers ?? []) {
         for (let i = 0; i + 1 < edge.cells.length; i++) {
           const c = edge.cells[i], r = edge.cells[i + 1], wa = riverWidth(edge.flow[i]);
-          out.push({ a: pointOf(edge, i), b: pointOf(edge, i + 1), za: edge.z[i], zb: edge.z[i + 1], wa, wb: Math.max(wa, riverWidth(edge.flow[i + 1])), order: edge.order[i], key: hashInt(c, this.salt ^ 0x2f1), wander: 0.17, cells: [c, r] });
+          // `a` and `b` are on the lattice, before the bend
+          out.push({ a: centre(c), b: centre(r), za: edge.z[i], zb: edge.z[i + 1], wa, wb: Math.max(wa, riverWidth(edge.flow[i + 1])), order: edge.order[i], bent: true, cells: [c, r] });
         }
       }
       this.riverList = out;
@@ -172,7 +152,7 @@ export class Surface {
           const a = pointOf(edge, i), b = pointOf(edge, i + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * this.Rm, mid = run + len / 2;
           const on = (list) => list?.find((q) => mid >= q.from && mid <= q.to);
           const span = on(edge.structures), work = on(edge.works);
-          out.push({ a, b, cls: edge.cls, wa: edge.width, wb: edge.width, za: edge.z?.[i], zb: edge.z?.[i + 1], wander: 0, ferry: span?.type === 'ferry', over: span?.type ?? work?.type ?? null, depth: work?.depth ?? 0, length: len, edge });
+          out.push({ a, b, cls: edge.cls, wa: edge.width, wb: edge.width, za: edge.z?.[i], zb: edge.z?.[i + 1], ferry: span?.type === 'ferry', over: span?.type ?? work?.type ?? null, depth: work?.depth ?? 0, length: len, edge });
           run += len;
         }
       }
@@ -203,57 +183,74 @@ export class Surface {
     return { level, map, key };
   }
 
-  /** The shortest piece a line is divided into: bends tighter than a few widths do not occur. */
-  #finest(seg, res) { return Math.max(res, seg.wa * 5, 8) / this.Rm; }
-
-  #nearest(p, seg, a, b, t0, t1, key, minLen, best) {
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    const d = chordDist(p, a, b, this.hit);
-    if (len <= minLen) {
-      if (d < best.d) { best.d = d; best.t = t0 + (t1 - t0) * this.hit.t; best.seg = seg; }
-      return;
-    }
-    if (d - REACH * len > best.d) return;
-    const m = midpoint(a, b, key, seg.wander), tm = (t0 + t1) / 2;
-    this.#nearest(p, seg, a, m, t0, tm, hashInt(key, 1), minLen, best);
-    this.#nearest(p, seg, m, b, tm, t1, hashInt(key, 2), minLen, best);
-  }
-
   /**
    * The nearest river or road within `within` metres.
    * @returns {{d:number, seg:object, t:number}|null} distance in metres to the centre line
    */
-  nearestLine(kind, p, within, res = 10) {
+  nearestLine(kind, p, within, res = 0) {
     const best = { d: within / this.Rm, t: 0, seg: null };
+    let list, at = p;
     if (kind === 'river') {
-      const list = (this.riverIndex ??= this.#index(this.rivers)).get(this.grid.cellAt(p[0], p[1], p[2]));
-      if (!list) return null;
-      for (const seg of list) this.#nearest(p, seg, seg.a, seg.b, 0, 1, seg.key, this.#finest(seg, res), best);
+      // a river is a straight hop of the lattice: ask where the point falls on the lattice, and measure there
+      at = this.warp.to(p, this.q, res);
+      list = (this.riverIndex ??= this.#index(this.rivers)).get(this.grid.cellAt(at[0], at[1], at[2]));
     } else {
       const index = (this.roadIndex ??= this.#roadBuckets());
-      const list = index.map.get(index.key(addressOf(index.level, p[0], p[1], p[2])));
-      if (!list) return null;
-      for (const seg of list) {
-        const d = chordDist(p, seg.a, seg.b, this.hit);
-        if (d < best.d) { best.d = d; best.t = this.hit.t; best.seg = seg; }
-      }
+      list = index.map.get(index.key(addressOf(index.level, p[0], p[1], p[2])));
+    }
+    if (!list) return null;
+    for (const seg of list) {
+      const d = chordDist(at, seg.a, seg.b, this.hit);
+      if (d < best.d) { best.d = d; best.t = this.hit.t; best.seg = seg; }
     }
     if (!best.seg) return null;
     best.d *= this.Rm;
+    // measured truly only where it decides something: in or near the water
+    if (kind === 'river' && best.d < Math.max(600, lerp(best.seg.wa, best.seg.wb, best.t) * 2)) best.d = this.#trueDistance(p, at, best, res);
     return best;
+  }
+
+  /**
+   * How far a point really is from a river it is near: the bend squeezes and stretches the lattice, so the gap measured
+   * there is taken back through the bend's slope at the point.
+   */
+  #trueDistance(p, q, hit, res) {
+    const { seg, t } = hit, fx = lerp(seg.a[0], seg.b[0], t), fy = lerp(seg.a[1], seg.b[1], t), fz = lerp(seg.a[2], seg.b[2], t), l = Math.hypot(fx, fy, fz);
+    const gx = q[0] - fx / l, gy = q[1] - fy / l, gz = q[2] - fz / l, step = 4, frame = tangentFrame(p), qx = q[0], qy = q[1], qz = q[2];
+    const e = this.warp.to(this.offset(p, step, 0, frame), [0, 0, 0], res), n = this.warp.to(this.offset(p, 0, step, frame), [0, 0, 0], res);
+    // how the lattice moves for a metre east and a metre north
+    const ax = (e[0] - qx) / step, ay = (e[1] - qy) / step, az = (e[2] - qz) / step, bx = (n[0] - qx) / step, by = (n[1] - qy) / step, bz = (n[2] - qz) / step;
+    const aa = ax * ax + ay * ay + az * az, ab = ax * bx + ay * by + az * bz, bb = bx * bx + by * by + bz * bz;
+    const ag = ax * gx + ay * gy + az * gz, bg = bx * gx + by * gy + bz * gz, det = aa * bb - ab * ab;
+    if (!(det > 0)) return hit.d;
+    return Math.hypot((ag * bb - bg * ab) / det, (bg * aa - ag * ab) / det);
   }
 
   /** The points of one hop at a given precision, for drawing: `emit(point)` runs from its start to its end. */
   trace(seg, res, emit) {
-    if (!seg.wander) { emit(seg.a); emit(seg.b); return; } // stored lines are drawn as they are
-    const minLen = this.#finest(seg, res);
-    const walk = (a, b, key, depth) => {
-      if (depth > 22 || Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) <= minLen) { emit(b); return; }
-      const m = midpoint(a, b, key, seg.wander);
-      walk(a, m, hashInt(key, 1), depth + 1); walk(m, b, hashInt(key, 2), depth + 1);
-    };
-    emit(seg.a);
-    walk(seg.a, seg.b, seg.key, 0);
+    if (!seg.bent) { emit(seg.a); emit(seg.b); return; } // stored lines are drawn as they are
+    const length = Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1], seg.b[2] - seg.a[2]) * this.Rm;
+    // halvings, so a coarser drawing uses a subset of a finer drawing's points
+    const halvings = clamp(Math.ceil(Math.log2(length / Math.max(res, 60))), 0, 11), n = 2 ** halvings;
+    // undoing the bend is the costly part, and the map draws the same hops frame after frame: each is remembered
+    const drawn = (seg.drawn ??= []);
+    let points = drawn[halvings];
+    if (!points) {
+      points = [];
+      for (let k = 0; k <= n; k++) {
+        const x = lerp(seg.a[0], seg.b[0], k / n), y = lerp(seg.a[1], seg.b[1], k / n), z = lerp(seg.a[2], seg.b[2], k / n), l = Math.hypot(x, y, z);
+        points.push(this.warp.from([x / l, y / l, z / l]));
+      }
+      drawn[halvings] = points;
+    }
+    for (const p of points) emit(p);
+  }
+
+  /** The water level of a river at a share of one of its hops: the height of the channel the ground has there. */
+  #waterAt(seg, t) {
+    const x = lerp(seg.a[0], seg.b[0], t), y = lerp(seg.a[1], seg.b[1], t), z = lerp(seg.a[2], seg.b[2], t), l = Math.hypot(x, y, z);
+    const D = this.drainage, level = Math.min(D.top, D.base + 6);
+    return clamp(D.height([x / l, y / l, z / l], level), Math.min(seg.za, seg.zb), Math.max(seg.za, seg.zb));
   }
 
   /* ---------- the answer ---------- */
@@ -314,7 +311,7 @@ export class Surface {
     if (!water) {
       const hit = this.nearestLine('river', p, 1600 + 600, res);
       if (hit) {
-        const { seg, t, d } = hit, width = lerp(seg.wa, seg.wb, t), half = width / 2, surface = lerp(seg.za, seg.zb, t), valley = clamp(width * 7, 220, 2200);
+        const { seg, t, d } = hit, width = lerp(seg.wa, seg.wb, t), half = width / 2, surface = this.#waterAt(seg, t), valley = clamp(width * 7, 220, 2200);
         out.riverDist = d; out.riverWidth = width;
         if (d <= half) {
           water = WATER.RIVER; level = surface;
