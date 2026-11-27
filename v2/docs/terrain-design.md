@@ -7,9 +7,10 @@ Status: licence settled (GPL-3.0, option B allowed). Steps are being built in or
 | Step | State |
 |---|---|
 | 0 Reference pictures | v2's own pictures only (`tests/tools/maps.mjs`). Legacy and Orogen pictures are not made yet. |
-| 1 Climate on level 6 | Done. Land temperature differs by under 0.2 degrees on average; annual rain correlates 0.91 to 0.97 with the full-grid result. Worlds generate in 6 to 9 s. |
+| 1 Climate on level 6 | Done. Land temperature differs by under 0.2 degrees on average; annual rain correlates 0.91 to 0.97 with the full-grid result. |
+| 2 Finer mesh | Partly. The whole pipeline runs on level 8 (655,362 cells); worlds take 15 to 25 s. Coasts and uplands are roughened and continents are mostly dry. The mesh is not jittered, and hexes still equal cells at level 8 rather than summarising a finer mesh. |
 | 3 Legacy extras and rock hardness | Done early, on the present grid. The records and synthesis of step 3 are not started. |
-| 2, 4, 5, 6 | Not started. |
+| 4, 5, 6 | Not started. |
 
 ## What was asked
 

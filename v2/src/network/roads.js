@@ -2,7 +2,7 @@
  * The road network. Which towns connect, and at what class, is decided by the transport stage on the simulation grid; this
  * module decides where each road actually runs, on the true ground, and stores it.
  *
- *  1. Every road is routed on hexes four levels finer than the simulation, inside a corridor round its coarse path, and again
+ *  1. Every road is routed on hexes of up to level 11, inside a corridor round its coarse path, and again
  *     on much finer hexes near each town. Later roads get a discount for following earlier ones, so they merge.
  *  2. The hexes used form a graph. Chains between towns and junctions become edges, straightened and smoothed once, so roads
  *     that share a way share one line.
@@ -228,7 +228,7 @@ function structuresOf(S, pts, tl) {
  */
 export function buildRoads(W, S) {
   const g = W.grid, tl = W.techNow ?? W.params.tech;
-  const far = new Terrain(S, g.level + 4), near = new Terrain(S, levelForKm(0.2, g.R));
+  const far = new Terrain(S, Math.min(g.level + 4, 11)), near = new Terrain(S, levelForKm(0.2, g.R));
   const townV = (id) => { const c = W.cities[id]; return Number.isFinite(c.lat) ? llToVec(c.lat, c.lon) : [g.x[c.cell], g.y[c.cell], g.z[c.cell]]; };
 
   // route in order of importance, so lesser roads join greater ones

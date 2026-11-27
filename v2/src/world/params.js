@@ -14,7 +14,7 @@ export const PRESENT_YEAR = 3200;
  * comes from the continuous surface, which refines and never re-simulates, so a seed gives one world. `P.res` exists only so
  * that tests can run a smaller grid.
  */
-export const SIM_LEVEL = 7;
+export const SIM_LEVEL = 8;
 
 export function defaultParams() {
   return {

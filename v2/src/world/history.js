@@ -120,7 +120,7 @@ export function runHistory(W, P, rng, noise) {
   }
   order.sort((a, b) => candScore[b] - candScore[a]);
   const cands = [];
-  for (const c of order.slice(0, 6000)) {
+  for (const c of order.slice(0, 6000 * 4 ** Math.max(0, g.level - 7))) {
     if (cands.length >= 700) break;
     let ok = true;
     for (const q of cands) if (g.gc(q, c) < 150) { ok = false; break; }

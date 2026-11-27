@@ -18,28 +18,44 @@ export const ROAD_CLASSES = ['none', 'track', 'road', 'railway', 'maglev'];
 /** Effective speeds in km/h, rests included. */
 export const SPEEDS = { offroad: 1.6, mountain: 0.8, track: 2.6, road: 4.2, railway: 55, maglev: 160, sea: 8.5, river: 6, air: 480, shuttle: 1800 };
 
-/** Least-cost path with early exit. cost(from, to, km) may return Infinity. Returns {path, cost} or null. */
-export function shortestPath(g, from, to, cost, maxCost = Infinity) {
+/** Working arrays for searches, kept per grid: a search touches few of a grid's cells, so they are stamped, not cleared. */
+const workspaces = new WeakMap();
+function workspace(g) {
+  let w = workspaces.get(g);
+  if (!w) { w = { dist: new Float64Array(g.N), prev: new Int32Array(g.N), seen: new Uint32Array(g.N), search: 0 }; workspaces.set(g, w); }
+  return w;
+}
+
+/**
+ * Least-cost path with early exit. cost(from, to, km) may return Infinity. `atLeast` is a lower bound on the cost of a
+ * kilometre: above zero it steers the search toward the goal without changing which way is cheapest.
+ * @returns {{path: number[], cost: number}|null}
+ */
+export function shortestPath(g, from, to, cost, maxCost = Infinity, atLeast = 0) {
   if (from === to) return { path: [from], cost: 0 };
-  const dist = new Map([[from, 0]]), prev = new Map();
+  const w = workspace(g), { dist, prev, seen } = w, search = ++w.search;
+  const x = g.x[to], y = g.y[to], z = g.z[to];
+  const ahead = atLeast ? (c) => atLeast * g.R * Math.hypot(g.x[c] - x, g.y[c] - y, g.z[c] - z) : () => 0;
   const heap = new MinHeap(256);
-  heap.push(0, from);
+  seen[from] = search; dist[from] = 0; prev[from] = -1;
+  heap.push(ahead(from), from);
   while (heap.length) {
-    const c = heap.pop(), d = heap.lastKey;
-    if (d > (dist.get(c) ?? Infinity)) continue;
+    const c = heap.pop(), d = dist[c];
+    if (heap.lastKey > d + ahead(c) + 1e-6) continue; // an older, costlier entry
     if (c === to) {
       const path = [];
-      for (let x = to; x !== undefined; x = prev.get(x)) path.push(x);
+      for (let k = to; k >= 0; k = prev[k]) path.push(k);
       return { path: path.reverse(), cost: d };
     }
     for (let k = 0; k < 6; k++) {
       const j = g.nbr[c * 6 + k];
       if (j < 0) continue;
-      const w = cost(c, j, g.nd[c * 6 + k]);
-      if (!Number.isFinite(w)) continue;
-      const nd = d + w;
-      if (nd > maxCost || nd >= (dist.get(j) ?? Infinity)) continue;
-      dist.set(j, nd); prev.set(j, c); heap.push(nd, j);
+      const step = cost(c, j, g.nd[c * 6 + k]);
+      if (!Number.isFinite(step)) continue;
+      const nd = d + step;
+      if (nd > maxCost || (seen[j] === search && nd >= dist[j])) continue;
+      seen[j] = search; dist[j] = nd; prev[j] = c;
+      heap.push(nd + ahead(j), j);
     }
   }
   return null;
@@ -100,6 +116,7 @@ function overLinks(next, start) {
  * cheapest way, which gives the traffic each link really carries.
  */
 function chooseLinks(g, cities, landCost) {
+  const mass = g.components((c) => Number.isFinite(landCost(c, c, 1))).label;
   const n = cities.length, shared = new Set(), key = (a, b) => (a < b ? a * g.N + b : b * g.N + a);
   const pairs = [];
   for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
@@ -109,7 +126,11 @@ function chooseLinks(g, cities, landCost) {
   const cost = (a, b, km) => landCost(a, b, km) * (shared.has(key(a, b)) ? SHARED : 1);
   const along = (path, f) => { let sum = 0; for (let k = 1; k < path.length; k++) sum += f(path[k - 1], path[k], g.gc(path[k - 1], path[k])); return sum; };
   const links = [], next = cities.map(() => []), degree = new Array(n).fill(0);
-  const route = (p) => shortestPath(g, cities[p.i].cell, cities[p.j].cell, cost, p.d * 5);
+  const route = (p) => {
+    const a = cities[p.i].cell, b = cities[p.j].cell;
+    if (mass && mass[a] >= 0 && mass[b] >= 0 && mass[a] !== mass[b]) return null;
+    return shortestPath(g, a, b, cost, p.d * 5, SHARED);
+  };
   const add = (p, r) => {
     // effort is what the journey costs a traveller, without the discount that applies only to building
     const link = { a: cities[p.i].id, b: cities[p.j].id, i: p.i, j: p.j, path: r.path, km: p.d, grav: p.grav, effort: Math.max(1, along(r.path, landCost)), traffic: 0 };
@@ -193,14 +214,16 @@ export function runTransport(W, P, rng) {
     const port = T.ports.find((p) => p.city === c.id);
     if (port?.rank === 'Major port' && !c.roles.includes('major port')) c.roles.push('major port');
   }
+  const townCells = new Set(cities.map((c) => c.cell));
+  const sinLon = new Float64Array(N), cosLon = new Float64Array(N), sinLat = new Float64Array(N), cosLat = new Float64Array(N);
+  for (let c = 0; c < N; c++) { sinLon[c] = Math.sin(g.lon[c]); cosLon[c] = Math.cos(g.lon[c]); sinLat[c] = Math.sin(g.lat[c]); cosLat[c] = Math.cos(g.lat[c]); }
   const seaCost = (a, b, km) => {
     const wa = P.hasOceans && W.elev[a] <= 0, wb = P.hasOceans && W.elev[b] <= 0;
-    if (!wb && !(b >= 0 && cities.some((c) => c.cell === b))) return Infinity;
-    if (!wa && !cities.some((c) => c.cell === a)) return Infinity;
+    if (!wb && !townCells.has(b)) return Infinity;
+    if (!wa && !townCells.has(a)) return Infinity;
     const dx = g.x[b] - g.x[a], dy = g.y[b] - g.y[a], dz = g.z[b] - g.z[a];
-    const lam = g.lon[a], ph = g.lat[a];
-    const east = dx * -Math.sin(lam) + dz * Math.cos(lam), north = dx * -Math.sin(ph) * Math.cos(lam) + dy * Math.cos(ph) + dz * -Math.sin(ph) * Math.sin(lam);
-    const hl = Math.hypot(east, north) || 1, wind = (east / hl) * (W.windU?.[a] ?? 0) + (north / hl) * (W.windV?.[a] ?? 0);
+    const east = dz * cosLon[a] - dx * sinLon[a], north = dy * cosLat[a] - sinLat[a] * (dx * cosLon[a] + dz * sinLon[a]);
+    const hl = Math.sqrt(east * east + north * north) || 1, wind = (east / hl) * (W.windU?.[a] ?? 0) + (north / hl) * (W.windV?.[a] ?? 0);
     const seasonal = W.seaIce?.[b] ? 1 + 0.5 * (countBits(W.seaIce[b]) / 12) : 1;
     return km * 0.22 * (1 - 0.35 * clamp(wind, -1, 1)) * seasonal;
   };
@@ -215,8 +238,13 @@ export function runTransport(W, P, rng) {
     lanes.sort((a, b) => b.grav - a.grav);
     const par = sea.map((_, i) => i), f2 = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
     const picked = [];
+    // which bodies of water each port opens on: ports that share none are never searched for
+    const water = g.components((c) => W.elev[c] <= 0).label;
+    const waters = sea.map((c) => new Set([c.cell, ...g.neighbours(c.cell)].map((j) => water[j]).filter((k) => k >= 0)));
     const attempt = (p) => {
-      const r = shortestPath(g, sea[p.i].cell, sea[p.j].cell, seaCost, p.d * 0.22 * 3);
+      if (![...waters[p.i]].some((k) => waters[p.j].has(k))) return null;
+      // steered a little harder than the strict bound: a following wind could save some of this, rarely much
+      const r = shortestPath(g, sea[p.i].cell, sea[p.j].cell, seaCost, p.d * 0.22 * 3, 0.2);
       return r ? { a: sea[p.i].id, b: sea[p.j].id, path: r.path, km: Math.round(p.d) } : null;
     };
     let tries = 0;

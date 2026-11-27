@@ -70,8 +70,9 @@ export function runTectonics(W, P, rng, noise) {
     plates[best].area += g.area[c]; plates[best].cells++;
   }
 
-  // which plates carry continents: random order until their crust covers enough of the globe
-  const contFrac = clamp((P.landFracTag ?? P.landFrac) * 1.4 + 0.06, 0.1, 0.98);
+  // which plates carry continents: random order until their crust covers enough of the globe. Only about a quarter more crust than
+  // the land wanted, so that, as on Earth, most continental crust is dry and the rest is shelf
+  const contFrac = clamp((P.landFracTag ?? P.landFrac) * 1.2 + 0.03, 0.1, 0.98);
   let covered = 0;
   for (const p of rng.shuffle(plates.slice())) {
     if (covered / g.totalArea >= contFrac) break;
@@ -140,7 +141,8 @@ export function runTectonics(W, P, rng, noise) {
     const x = g.x[c], y = g.y[c], z = g.z[c];
     let h;
     if (crust[c]) {
-      h = lerp(-260, 330, smoothstep(0, 450, dOcean[c]));
+      // a continent stands higher inland than at its margins, so what the sea covers of it is its shelf, not its middle
+      h = lerp(-260, 330, smoothstep(0, 450, dOcean[c])) + 420 * smoothstep(150, 1100, dOcean[c]);
       h += noise.fbm(x * 2.2 + 5, y * 2.2, z * 2.2, 4) * 320 + noise.fbm(x * 0.8, y * 0.8 + 9, z * 0.8, 2) * 260;
     } else {
       const age = clamp(dRidge[c] / 3600, 0, 1);
@@ -202,6 +204,8 @@ export function runTectonics(W, P, rng, noise) {
     }
   }
 
+  roughen(g, noise, elev, crust, dCont, bd.dist);
+
   // the older past: worn belts, flood basalts, rifts within plates, table mountains, spires and pits
   const crustAge = ancientBelts(g, noise, P, elev, crust, dOcean);
   W.landforms = scatteredLandforms(g, P, rng.fork('landforms'), noise, elev, crust, volc);
@@ -220,6 +224,28 @@ export function runTectonics(W, P, rng, noise) {
   classifySettings(W, P);
   if (P.craters) addCraters(W, P, rng, 260);
   if (P.fx?.craters) addCraters(W, P, rng, P.fx.craters);
+}
+
+/**
+ * Give the land its grain, at every size from a thousand kilometres down to the mesh. Near sea level it breaks a coast into
+ * headlands, bays and offshore islands; inland it makes uplands and basins, so that rivers have somewhere to gather. Both
+ * are read at warped positions, which keeps the shapes from looking like noise.
+ */
+function roughen(g, noise, elev, crust, dCont, dBoundary) {
+  const octaves = Math.min(7, g.level - 1);
+  for (let c = 0; c < g.N; c++) {
+    if (!crust[c] && !(dCont[c] < 600)) continue; // the deep ocean floor stays smooth
+    const x = g.x[c], y = g.y[c], z = g.z[c];
+    const wx = x + 0.12 * noise.fbm(x * 3 + 31, y * 3, z * 3, 3), wy = y + 0.12 * noise.fbm(x * 3, y * 3 + 47, z * 3, 3), wz = z + 0.12 * noise.fbm(x * 3, y * 3, z * 3 + 59, 3);
+    const coast = Math.exp(-((elev[c] / 550) ** 2));
+    const shelf = crust[c] ? 1 : smoothstep(600, 100, dCont[c]);
+    elev[c] += shelf * coast * 620 * noise.fbm(wx * 7 + 5, wy * 7, wz * 7, octaves, 2, 0.58);
+    // uplands and basins, stronger toward plate boundaries where the crust has been worked
+    if (crust[c]) {
+      const worked = 1 + 0.8 * gauss(dBoundary[c], 700);
+      elev[c] += worked * (260 * (noise.ridged(wx * 5 + 71, wy * 5, wz * 5, octaves) - 0.45) + 150 * noise.fbm(wx * 14, wy * 14 + 13, wz * 14, octaves - 2));
+    }
+  }
 }
 
 /** Tectonic setting of every cell, used by geology to choose rocks and ores. */

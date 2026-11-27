@@ -5,7 +5,7 @@
 import { clamp } from '../kernel/math.js';
 import { riverWidth, navigableWidth } from '../network/geometry.js';
 
-/** How far, in hexes of the simulation grid (about 55 km each), a deposit draws settlement toward it. */
+/** How far a deposit draws settlement toward it, in level-7 hexes (about 55 km each on an Earth-sized world). */
 const ORE_REACH = 4;
 
 /**
@@ -19,14 +19,14 @@ export function siteAdvantage(W, P) {
   const deep = navigableWidth(W.params.tech);
 
   // ore and fuel within reach: each deposit's worth, fading with the distance it must be carried
-  const ore = new Float32Array(N);
+  const ore = new Float32Array(N), reach = ORE_REACH * 2 ** Math.max(0, g.level - 7);
   for (const d of W.deposits ?? []) {
     const seen = new Set([d.cell]);
     let ring = [d.cell];
-    for (let hop = 0; hop <= ORE_REACH && ring.length; hop++) {
+    for (let hop = 0; hop <= reach && ring.length; hop++) {
       const next = [];
       for (const c of ring) {
-        ore[c] += d.richness * (1 - hop / (ORE_REACH + 1));
+        ore[c] += d.richness * (1 - hop / (reach + 1));
         for (const j of g.neighbours(c)) if (!seen.has(j) && !sea(j)) { seen.add(j); next.push(j); }
       }
       ring = next;

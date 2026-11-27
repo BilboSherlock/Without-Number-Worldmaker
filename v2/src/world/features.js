@@ -10,6 +10,7 @@ export function nameFeatures(W, P, rng) {
   const L = (kind) => lang.place(kind);
   const features = [];
   const total = g.totalArea;
+  const per = 4 ** Math.max(0, g.level - 7); // sizes below are counted in level-7 cells, whatever the mesh
   const land = (c) => !P.hasOceans || W.elev[c] > 0;
   const centreOf = (cells) => {
     let sx = 0, sy = 0, sz = 0;
@@ -36,7 +37,7 @@ export function nameFeatures(W, P, rng) {
   }
   const mtn = g.components((c) => W.elev[c] > 1800).regions.sort((a, b) => b.area - a.area).slice(0, 10);
   for (const r of mtn) {
-    if (r.cells.length < 3) continue;
+    if (r.cells.length < 3 * per) continue;
     let peak = r.cells[0];
     for (const c of r.cells) if (W.elev[c] > W.elev[peak]) peak = c;
     features.push({ type: 'Mountains', name: `${lang.name()} ${rng.pick(['Mountains', 'Range', 'Spine', 'Heights', 'Teeth', 'Crags'])}`, cell: peak, area: r.area, maxH: W.elev[peak], peakName: `Mount ${lang.name()}` });
@@ -59,7 +60,7 @@ export function nameFeatures(W, P, rng) {
     ['Swamp', [BIOME['Wetland and swamp']], ['Fen', 'Marsh', 'Mire']],
   ];
   for (const [type, ids, words] of regionKinds) {
-    const comps = g.components((c) => ids.includes(W.biome[c])).regions.filter((r) => r.cells.length > 8).sort((a, b) => b.area - a.area).slice(0, 4);
+    const comps = g.components((c) => ids.includes(W.biome[c])).regions.filter((r) => r.cells.length > 8 * per).sort((a, b) => b.area - a.area).slice(0, 4);
     for (const r of comps) features.push({ type, name: `${lang.name()} ${rng.pick(words)}`, cell: centreOf(r.cells), area: r.area });
   }
   W.plates.forEach((p) => { p.name = `${lang.name()} Plate`; });

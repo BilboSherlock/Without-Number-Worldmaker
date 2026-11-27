@@ -83,12 +83,12 @@ export function runHydrology(W, P) {
 
   // rivers and Strahler orders
   // a river is a cell carrying more than the 93rd percentile of land discharge (scaled by the density setting), never under
-  // 8 m³/s. A share, not a fixed flow, so that small and dry worlds still have their rivers; every world is simulated on the same
-  // level, so the share means the same thing everywhere
+  // 8 m³/s. A share, not a fixed flow, so that small and dry worlds still have their rivers. A river is a line, so on a finer
+  // mesh it covers a smaller share of the cells: half for each level above 7, which keeps the total length of rivers alike
   const landQ = [];
   for (let c = 0; c < N; c++) if (land(c) && lake[c] < 0) landQ.push(discharge[c]);
   landQ.sort((a, b) => a - b);
-  const share = clamp(0.07 * (P.riverDensity ?? 1), 0.01, 0.4);
+  const share = clamp((0.07 * (P.riverDensity ?? 1)) / 2 ** Math.max(0, g.level - 7), 0.005, 0.4);
   const threshold = Math.max(8, landQ.length ? landQ[Math.floor(landQ.length * (1 - share))] : 8);
   const isRiver = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (discharge[c] >= threshold && lake[c] < 0 && land(c)) isRiver[c] = 1;
