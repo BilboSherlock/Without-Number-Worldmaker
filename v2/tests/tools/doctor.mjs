@@ -3,7 +3,8 @@
  *
  * Without --vault the fixture worlds; with it, every world of your vault (read, never written). Each world is asked what
  * its own validator found; then its telling towns (planetfall, starport, seats, largest, smallest, a coastal one) are
- * generated and planned, and each plan is checked against the town it is meant to be. Only faults are printed; the slowest
+ * generated and planned, and each plan is checked against the town it is meant to be. The first great city among them has
+ * some of its far quarters planned and checked too. Only faults are printed; the slowest
  * plans are listed after them (their times are taken side by side, so are higher than the app's).
  */
 import { availableParallelism } from 'node:os';
@@ -13,7 +14,10 @@ import { vaultWorlds } from './vault.mjs';
 import { inWorkers, isProgram } from './pool.mjs';
 import { generateSettlement } from '../../src/settlement/generate.js';
 import { generatePlan } from '../../src/settlement/plan.js';
+import { overOpenWater } from '../../src/settlement/validate.js';
+import { cityQuarters, planQuarter } from '../../src/settlement/quarters.js';
 import { surfaceOf, WATER } from '../../src/surface/field.js';
+import { waysOf } from '../../src/ways/graph.js';
 import { townVector } from '../../src/surface/siting.js';
 import { tangentFrame } from '../../src/kernel/hexgrid.js';
 import { settlementFaults } from '../../src/world/validate.js';
@@ -48,20 +52,6 @@ function railToCentre(plan) {
   return best;
 }
 
-/** The longest stretch of a street over water of a kind (1 sea or lake, 2 river), metres. */
-function overWater(plan, st, kind) {
-  let most = 0, run = 0;
-  for (let i = 1; i < st.pts.length; i++) {
-    const [ax, ay] = st.pts[i - 1], [bx, by] = st.pts[i], len = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(len / plan.cs));
-    for (let k = 1; k <= n; k++) {
-      const at = plan.grid.at(ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n);
-      run = at >= 0 && plan.water[at] === kind ? run + len / n : 0;
-      if (run > most) most = run;
-    }
-  }
-  return most;
-}
-
 /** What is wrong with one town's plan, in words. */
 /** (A quarter of a city is checked the same way, with no footprint of its own to look at.) */
 export function planFaults(W, town, S, plan) {
@@ -88,10 +78,29 @@ export function planFaults(W, town, S, plan) {
   }
   if (wet > looked * 0.02) faults.push(`${Math.round((wet / looked) * 100)}% of its ground is under water`);
   // only the planet's roads may cross open water, on their bridges: a street the town laid must not
-  // (a town may bridge a river of a few hundred metres; the sea is another matter)
-  const drowned = plan.streets.filter((st) => !st.link && (overWater(plan, st, 1) > 120 || overWater(plan, st, 2) > 400));
+  const drowned = plan.streets.filter((st) => !st.link && overOpenWater(plan.grid, plan.water, st.pts));
   if (drowned.length) faults.push(`${drowned.length} street(s) run out over water, e.g. ${drowned[0].name}`);
   return faults;
+}
+
+/** What is wrong with a great city's far quarters: its fullest and its barest few are planned. */
+export function quarterFaults(S, ctx, plan) {
+  const cells = cityQuarters(plan), order = [...cells.keys()].sort((a, b) => cells.get(b) - cells.get(a)), faults = [];
+  for (const key of new Set([...order.slice(0, 3), ...order.slice(-5)])) {
+    const q = planQuarter(S, ctx, plan, ...key.split(',').map(Number));
+    for (const fault of planFaults(ctx.W, { id: -1 }, q.S, { ...q.plan, footprint: null })) faults.push(`quarter ${key} (${q.people.toLocaleString('en')}): ${fault}`);
+  }
+  return faults;
+}
+
+/** Towns the world says are joined by road or rail that no journey can get between. */
+function wayFaults(W) {
+  if (!W.network?.roads?.length) return [];
+  const graph = waysOf(W), parent = graph.nodes.map((_, i) => i), find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  for (const e of graph.edges) parent[find(e.a)] = find(e.b);
+  const at = (id) => (graph.cityNodes.has(id) ? find(graph.cityNodes.get(id)) : null);
+  const cut = (W.transport?.roads ?? []).filter((r) => at(r.a) !== null && at(r.b) !== null && at(r.a) !== at(r.b));
+  return cut.length ? [`${cut.length} road or rail link(s) cannot be travelled, e.g. ${W.cities[cut[0].a].name} to ${W.cities[cut[0].b].name}`] : [];
 }
 
 /** One world's report (run in a worker). */
@@ -100,7 +109,8 @@ export async function examine({ name, P, towns }) {
   for (const e of W.errors ?? []) faults.push(`a stage failed: ${e.stage ?? ''} ${e.message ?? e}`);
   for (const issue of W.validation?.issues ?? []) faults.push(issue);
   for (const fault of settlementFaults(W)) if (!faults.includes(fault)) faults.push(fault);
-  let planned = 0;
+  faults.push(...wayFaults(W)); // before any town is planned
+  let planned = 0, quartered = false;
   const times = [];
   for (const [id, why] of tellingTowns(W, towns)) {
     const town = W.cities[id], who = `${town.name} (${why}, ${town.pop.toLocaleString('en')})`;
@@ -110,6 +120,7 @@ export async function examine({ name, P, towns }) {
       planned++;
       times.push([performance.now() - t, `${name} ${who}`]);
       for (const fault of planFaults(W, town, S, plan)) faults.push(`${who}: ${fault}`);
+      if (plan.cropped && !quartered) { quartered = true; for (const fault of quarterFaults(S, { W, town, world: P }, plan)) faults.push(`${who}: ${fault}`); }
     } catch (e) { faults.push(`${who}: ${e.stack.split('\n').slice(0, 3).join(' | ')}`); }
   }
   return { name, towns: W.aliveCities?.length ?? 0, people: W.totalPop, planned, faults, times };

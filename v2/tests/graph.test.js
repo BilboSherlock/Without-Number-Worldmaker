@@ -9,6 +9,7 @@ import { placeTown } from '../src/surface/towns.js';
 import { townVector } from '../src/surface/siting.js';
 import { waysOf, WayGraph } from '../src/ways/graph.js';
 import { roadRoute } from '../src/network/query.js';
+import { cityQuarters, planQuarter, planWayTo } from '../src/settlement/quarters.js';
 
 const base = FIXTURES[0];
 const gap = (a, b, Rm) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * Rm;
@@ -107,4 +108,26 @@ test('a railway keeps its own right of way through a town, and is boarded at the
     const here = n.edges.map((i) => graph.edges[i]);
     assert.ok(!(here.some((e) => e.cls >= 3 && e.town === null) && here.some((e) => e.cls === 0 && e.street !== null)), 'no street leads straight on to the line');
   }
+});
+
+test('a great city’s quarters are on the network: a journey from a house in one runs by their streets to the centre', async () => {
+  const { W } = await worldOf(base), id = W.aliveCities[0].id, town = W.cities[id];
+  const S = generateSettlement({ world: base, planet: W, town, seed: 'quarters-route', overrides: { class: 'Major city', population: 600000 } });
+  const ctx = { W, town, world: base }, made = generatePlan(S, ctx), placed = placeTown(surfaceOf(W), town, made, S);
+  const before = waysOf(W);
+  // the fullest quarter, however far out, and the quarters on the way to it
+  const cells = cityQuarters(made), [a, b] = [...cells.keys()].sort((p, q) => cells.get(q) - cells.get(p))[0].split(',').map(Number);
+  const q = planQuarter(S, ctx, made, a, b), house = q.plan.buildings.find((x) => x.number && x.street >= 0);
+  const x = house.x + q.offset[0], y = house.y + q.offset[1];
+  assert.ok(placed.covers(x, y));
+  planWayTo(S, ctx, made, x, y);
+  assert.ok(made.quarters.size > 1, 'only the one quarter was planned');
+  const graph = waysOf(W);
+  assert.notEqual(graph, before, 'the graph is built again when quarters are made');
+  const door = placed.toVec(x, y);
+  const way = graph.route({ point: door }, { town: id });
+  assert.ok(way && way.metres > 300, 'no way from the quarter to the centre');
+  assert.ok(graph.nearest(door, Infinity).off < 80, 'the house is far from any way');
+  const names = new Set(q.plan.streets.map((s) => s.name));
+  assert.ok(way.legs.some((l) => l.town === id && names.has(l.name)), `the way takes none of its streets: ${way.legs.map((l) => l.name).join(', ')}`);
 });

@@ -3,7 +3,7 @@
  *
  * The planet's roads are its edges and junctions. A town that has been planned is spliced in: its streets become edges, and
  * the stretches of planet road crossing it are replaced by its main streets, which are the same line broken where streets meet
- * it. A town not yet planned is crossed on the planet road, so planning it later refines the graph without moving anything:
+ * it. A great city's quarters, as far as they have been planned, are part of its streets. A town not yet planned is crossed on the planet road, so planning it later refines the graph without moving anything:
  * a journey through is the same length either way, and a journey into it gains the last streets to the door.
  *
  * Pure: no DOM. Build it with `waysOf(W)`, which keeps one per world and rebuilds it when the set of planned towns changes.
@@ -92,12 +92,74 @@ function along(pts, x, y) {
 
 const lengthOf = (pts) => pts.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
 
+/** How far apart two ends of streets may be, across the seam between a city's parts, to be joined, metres. */
+const SEAM = 300;
+
+/** A town's streets: its centre's, and those of each quarter planned so far, moved into the town plan's frame. */
+function wholeTown(plan) {
+  const streets = plan.streets.filter((st) => !st.rail);
+  let id = plan.streets.reduce((n, st) => Math.max(n, st.id), 0) + 1;
+  for (const quarter of plan.quarters?.values() ?? []) {
+    const [ox, oy] = quarter.offset;
+    // (a quarter's stretch of a planet road is drawn from it, but the centre's own stretch is the one tied to the road)
+    for (const st of quarter.plan.streets) if (!st.rail) streets.push({ ...st, id: id++, link: undefined, quarter, pts: st.pts.map(([x, y]) => [x + ox, y + oy]) });
+  }
+  return streets;
+}
+
+/** The height of the ground under a plan point, by the part of the town the street there belongs to. */
+function groundUnder(plan, st, n) {
+  const own = st.quarter?.plan ?? plan, [ox, oy] = st.quarter?.offset ?? [0, 0];
+  return own.datum + own.elev[own.grid.near(n.x - ox, n.y - oy)];
+}
+
+/**
+ * Quarters are planned one at a time, so a street of one may stop a little short of its neighbour's or of the centre's.
+ * Each piece cut off from the rest is joined to it where the two come nearest.
+ */
+function joinSeams(g, streets) {
+  const parent = g.nodes.map((_, i) => i), find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  for (const e of g.edges) parent[find(e.a)] = find(e.b);
+  const length = new Map();
+  for (const e of g.edges) { const r = find(e.a); length.set(r, (length.get(r) ?? 0) + Math.hypot(g.nodes[e.b].x - g.nodes[e.a].x, g.nodes[e.b].y - g.nodes[e.a].y)); }
+  const main = [...length].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (main === undefined) return;
+  const streetAt = new Map();
+  for (const e of g.edges) for (const n of [e.a, e.b]) streetAt.set(n, e.street);
+  const key = (x, y) => y * 100003 + x, cell = (n) => [Math.floor(n.x / SEAM), Math.floor(n.y / SEAM)];
+  for (let pass = 0; pass < 4; pass++) {
+    const home = find(main), near = new Map(), best = new Map();
+    for (const i of streetAt.keys()) if (find(i) === home) { const [x, y] = cell(g.nodes[i]), k = key(x, y); (near.get(k) ?? near.set(k, []).get(k)).push(i); }
+    for (const i of streetAt.keys()) {
+      const root = find(i);
+      if (root === home) continue;
+      const n = g.nodes[i], [x, y] = cell(n);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          for (const j of near.get(key(x + dx, y + dy)) ?? []) {
+            const d = Math.hypot(g.nodes[j].x - n.x, g.nodes[j].y - n.y);
+            if (d <= SEAM && d < (best.get(root)?.d ?? Infinity)) best.set(root, { d, i, j });
+          }
+        }
+      }
+    }
+    if (!best.size) return;
+    for (const { i, j } of best.values()) {
+      // the join belongs to a quarter's street where there is one, never to a stretch of planet road
+      const own = streets.get(streetAt.get(i))?.link ? streetAt.get(j) : streetAt.get(i);
+      if (streets.get(own)?.link) continue;
+      g.edges.push({ a: i, b: j, street: own, cls: 1 });
+      parent[find(i)] = find(j);
+    }
+  }
+}
+
 /**
  * A town's streets as a graph, with the mains that are planet roads broken exactly at the distances in `cuts`.
  * @returns {{nodes: {x:number,y:number}[], edges: object[], streets: object[]}}
  */
 function townStreets(plan, cuts) {
-  const streets = plan.streets.filter((st) => !st.rail).map((st) => {
+  const streets = wholeTown(plan).map((st) => {
     const pts = st.pts.map((p) => [...p]), link = st.link;
     if (link) {
       const length = lengthOf(st.pts), scale = (link.to - link.from) / (length || 1);
@@ -118,9 +180,11 @@ function townStreets(plan, cuts) {
     }
     return { ...st, pts };
   });
-  const wet = (x, y) => plan.water[plan.grid.near(x, y)] > 0;
+  const wet = (x, y) => x >= 0 && y >= 0 && x < plan.width && y < plan.height && plan.water[plan.grid.near(x, y)] > 0;
   const g = buildStreetGraph(streets, { tolerance: Math.max(plan.cs * 1.8, 5), bucket: Math.max(25, plan.cs * 4), wet });
-  return { nodes: g.nodes, edges: g.edges, streets: new Map(streets.map((st) => [st.id, st])) };
+  const byId = new Map(streets.map((st) => [st.id, st]));
+  if (plan.quarters?.size) joinSeams(g, byId);
+  return { nodes: g.nodes, edges: g.edges, streets: byId };
 }
 
 export class WayGraph {
@@ -192,7 +256,6 @@ export class WayGraph {
       const plan = placed.plan, g = townStreets(plan, cuts);
       if (!g.edges.length) continue;
       const nodes = g.nodes.map((n, k) => key(`t:${id}:${k}`, placed.toVec(n.x, n.y)));
-      const height = (n) => plan.datum + plan.elev[plan.grid.near(n.x, n.y)];
       for (const e of g.edges) {
         const st = g.streets.get(e.street), a = g.nodes[e.a], b = g.nodes[e.b], link = st.link && roads[st.link.road] ? st.link : null;
         if (link) {
@@ -209,7 +272,7 @@ export class WayGraph {
           continue;
         }
         const len = Math.hypot(b.x - a.x, b.y - a.y);
-        edges.push(timed({ a: nodes[e.a], b: nodes[e.b], length: len, cls: 0, name: st.name, built: st.built, pts: [placed.toVec(a.x, a.y), placed.toVec(b.x, b.y)], marks: [], ferried: 0, road: null, town: id, street: st.id }, tech, 'street', [height(a), height(b)]));
+        edges.push(timed({ a: nodes[e.a], b: nodes[e.b], length: len, cls: 0, name: st.name, built: st.built, pts: [placed.toVec(a.x, a.y), placed.toVec(b.x, b.y)], marks: [], ferried: 0, road: null, town: id, street: st.id }, tech, 'street', [groundUnder(plan, st, a), groundUnder(plan, st, b)]));
       }
     }
 
@@ -386,12 +449,13 @@ export class WayGraph {
 
 const cache = new WeakMap();
 
-/** The way graph of a world as it stands: its roads and the streets of every town planned so far. */
+/** The way graph of a world as it stands: its roads and the streets of every town and quarter planned so far. */
 export function waysOf(W) {
   const surface = surfaceOf(W);
+  const version = `${surface.townVersion}|${[...surface.towns.values()].map((t) => t.plan.quarterVersion ?? 0).join()}`;
   let had = cache.get(W);
-  if (!had || had.version !== surface.townVersion || had.network !== W.network) {
-    had = { graph: new WayGraph(W, surface.towns), version: surface.townVersion, network: W.network };
+  if (!had || had.version !== version || had.network !== W.network) {
+    had = { graph: new WayGraph(W, surface.towns), version, network: W.network };
     cache.set(W, had);
   }
   return had.graph;

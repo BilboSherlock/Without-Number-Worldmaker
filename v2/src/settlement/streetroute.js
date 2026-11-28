@@ -14,7 +14,8 @@ export function streetRouter({ grid, water, slope, tl, sites, width }) {
   const n = grid.n, cost = new Float64Array(n), blocked = new Uint8Array(n), margin = width / 2 + grid.cs * 0.8 + 1;
   for (let c = 0; c < n; c++) {
     if (sites.some((s) => nearRect(grid.x[c], grid.y[c], s.rect, margin))) blocked[c] = 1;
-    cost[c] = 1 + slope[c] * 10 + (water[c] ? (tl >= 2 ? 30 : 300) : 0) + (blocked[c] ? 5000 : 0);
+    // a river may be bridged from the second tech level; open water (1) is gone round wherever there is a way round
+    cost[c] = 1 + slope[c] * 10 + (water[c] === 1 ? 600 : water[c] ? (tl >= 2 ? 30 : 300) : 0) + (blocked[c] ? 5000 : 0);
   }
   /** Is the straight line dry, clear of precincts and no steeper anywhere than `limit`? */
   const clearLine = (p, q, limit) => {

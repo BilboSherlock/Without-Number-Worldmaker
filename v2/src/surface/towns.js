@@ -84,6 +84,9 @@ export class PlacedTown {
     return [this.plan.width / 2 + (p[0] * east[0] + p[1] * east[1] + p[2] * east[2]) * k, this.plan.height / 2 - (p[0] * north[0] + p[1] * north[1] + p[2] * north[2]) * k];
   }
 
+  /** Whether a plan point is on the ground the town covers. */
+  covers(x, y) { return this.footprint.contains(x - this.plan.width / 2, y - this.plan.height / 2); }
+
   /** The point of the planet at a plan point. */
   toVec(x, y) { return this.surface.offset(this.centre, x - this.plan.width / 2, this.plan.height / 2 - y, this.frame); }
 
