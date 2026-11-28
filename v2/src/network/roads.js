@@ -7,7 +7,8 @@
  *  2. The hexes used form a graph. Chains between towns and junctions become edges, straightened and smoothed once, so roads
  *     that share a way share one line.
  *  3. A railway does not run into the middle of a town: every line a town has ends at one station set back from it, lines
- *     coming from different sides meeting there, and a road takes people the rest of the way.
+ *     coming from different sides meeting there, and a road takes people the rest of the way. No other line crosses that ring: junctions inside it move out and passing lines go
+ *     round.
  *  4. Wherever an edge is over water, a bridge, ford or ferry is recorded, by technology and width.
  *
  * The stored line is the road: nothing adds detail to it later.
@@ -181,15 +182,13 @@ function straighten(S, pts) {
 /** How far from the middle of a town its station stands, metres: a good walk, further for a greater town. */
 export const stationSetback = (people) => clamp(0.55 * Math.sqrt(people / 0.015 / Math.PI), 300, 1800);
 
-/** The point `m` metres along a line from its start, and the index of the first of its points past it. */
-function alongLine(line, m, Rm) {
-  let run = 0;
-  for (let i = 1; i < line.length; i++) {
-    const len = metresBetween(line[i - 1], line[i], Rm);
-    if (run + len >= m && len > 0) return { v: mixDir(line[i - 1], line[i], (m - run) / len), next: i, length: run + len };
-    run += len;
-  }
-  return { v: line.at(-1), next: line.length, length: run };
+/** The point of the planet `m` metres from a town's middle toward `v`. */
+function outFrom(centre, v, m, Rm) {
+  const along = v[0] * centre[0] + v[1] * centre[1] + v[2] * centre[2];
+  let d = [0, 1, 2].map((i) => v[i] - centre[i] * along), l = Math.hypot(...d);
+  if (l < 1e-12) { d = tangentFrame(centre).east; l = 1; }
+  const out = [0, 1, 2].map((i) => centre[i] + (d[i] / l) * (m / Rm)), n = Math.hypot(...out);
+  return out.map((c) => c / n);
 }
 
 /** The way round a town from one point to another at their distance from its middle, never cutting across it. */
@@ -209,12 +208,25 @@ function roundTown(centre, from, to, Rm) {
 }
 
 /**
- * End every railway at its town's station. A town's greatest, longest line says where the station is, a setback from the
- * middle along it, and keeps its last stretch as the road in; its other lines come round to meet it there.
+ * How near each town's middle a railway may come: the setback of its station, less where a neighbour stands so close that
+ * the two would cross.
+ */
+function keepOff(W, S) {
+  const towns = W.cities.map((c) => (c.alive ? { centre: townVector(W, c), r: stationSetback(c.pop) } : null));
+  const alive = towns.filter(Boolean);
+  for (const t of alive) {
+    for (const o of alive) if (o !== t) t.r = Math.min(t.r, Math.max(150, metresBetween(t.centre, o.centre, S.Rm) * 0.4));
+  }
+  return towns;
+}
+
+/**
+ * End every railway at its town's station. A town's greatest, longest line says where the station is, where it comes to
+ * the setback from the middle, and its last stretch becomes the road in; its other lines come round to meet it there.
  * @param {{a:string, b:string, cls:number, built:number, line:number[][]}[]} chains
  * @param {Map<string, object>} points chain ends by key, `town` on a town's own
  */
-function endAtStations(W, S, chains, points) {
+function endAtStations(W, S, chains, points, towns) {
   const Rm = S.Rm, ends = new Map(); // town → [{chain, end}]
   for (const chain of chains) {
     if (chain.cls < 3) continue;
@@ -227,25 +239,95 @@ function endAtStations(W, S, chains, points) {
   for (const [town, lines] of ends) {
     const lengthOf = (chain) => chain.line.reduce((s, v, i) => s + (i ? metresBetween(chain.line[i - 1], v, Rm) : 0), 0);
     lines.sort((p, q) => q.chain.cls - p.chain.cls || lengthOf(q.chain) - lengthOf(p.chain));
-    const centre = townVector(W, W.cities[town]);
-    let setback = stationSetback(W.cities[town].pop), station = null;
-    const key = `station:${town}`;
+    const { centre, r } = towns[town], key = `station:${town}`;
+    let station = null;
     for (const { chain, end } of lines) {
-      // measured from this town's end
-      const line = end === 'a' ? chain.line.slice() : chain.line.slice().reverse(), total = lengthOf(chain);
-      const back = Math.min(setback, total * 0.35), cut = alongLine(line, back, Rm);
-      let rest = [cut.v, ...line.slice(cut.next)];
+      // measured from this town's end: the line is inside the ring up to `out`, and goes on from there
+      const line = end === 'a' ? chain.line.slice() : chain.line.slice().reverse();
+      let out = line.findIndex((v) => metresBetween(centre, v, Rm) >= r);
+      if (out < 0) out = line.length - 1; // it never gets so far: it ends at a junction near by, moved out afterwards
+      const cut = outFrom(centre, line[out], r, Rm);
+      let rest = [cut, ...line.slice(metresBetween(centre, line[out], Rm) > r ? out : out + 1)];
+      if (rest.length < 2) rest = [cut, outFrom(centre, line.at(-1), r, Rm)];
       if (!station) {
-        station = cut.v; setback = back;
+        station = cut;
         points.set(key, { v: station, station: town });
         // the road in, along the ground the line was routed over
-        roads.push({ a: key, b: chain[end], cls: 2, built: chain.built, line: [station, ...line.slice(0, cut.next).reverse()], station: true });
-      } else rest = [...roundTown(centre, cut.v, station, Rm).reverse(), ...rest.slice(1)];
+        roads.push({ a: key, b: chain[end], cls: 2, built: chain.built, line: [station, ...line.slice(0, Math.max(1, out)).reverse()], station: true });
+      } else rest = [...roundTown(centre, cut, station, Rm).reverse(), ...rest];
+      if (!rest.length || rest[0] !== station) rest = [station, ...rest];
       chain.line = end === 'a' ? rest : rest.reverse();
       chain[end] = key;
     }
   }
   return roads;
+}
+
+/**
+ * Keep every other railway out of every town too: a junction that falls inside a town's ring moves out to it, and a line
+ * that would cross the ring goes round it.
+ */
+function skirtTowns(W, S, chains, points, towns) {
+  const Rm = S.Rm, near = towns.filter(Boolean), rail = chains.filter((c) => c.cls >= 3);
+  const inside = (t, v) => metresBetween(t.centre, v, Rm) < t.r * 0.97;
+  // junctions first, so every way meeting at one still meets there
+  const moved = new Set();
+  for (const chain of rail) {
+    for (const key of [chain.a, chain.b]) {
+      const p = points.get(key);
+      if (moved.has(key) || p.town !== undefined || p.station !== undefined) continue;
+      moved.add(key);
+      const town = near.find((t) => inside(t, p.v));
+      if (!town) continue;
+      const v = outFrom(town.centre, p.v, town.r, Rm);
+      points.set(key, { ...p, v });
+      for (const other of chains) {
+        if (other.a === key) other.line = [v, ...other.line.slice(1)];
+        if (other.b === key) other.line = [...other.line.slice(0, -1), v];
+      }
+    }
+  }
+  for (const chain of rail) {
+    // only towns that could be reached from this line
+    const reach = chain.line.reduce((s, v, i) => s + (i ? metresBetween(chain.line[i - 1], v, Rm) : 0), 0);
+    for (const town of near) {
+      if (metresBetween(town.centre, chain.line[0], Rm) > reach + town.r) continue;
+      let pts = [chain.line[0]];
+      for (let i = 1; i < chain.line.length; i++) {
+        const a = chain.line[i - 1], b = chain.line[i], len = metresBetween(a, b, Rm);
+        const n = metresBetween(town.centre, a, Rm) < len + town.r ? Math.max(1, Math.ceil(len / 100)) : 1;
+        for (let k = 1; k <= n; k++) pts.push(k === n ? b : mixDir(a, b, k / n));
+      }
+      if (!pts.some((v, i) => i && i < pts.length - 1 && inside(town, v))) continue;
+      const out = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        if (i === pts.length - 1 || !inside(town, pts[i])) { out.push(pts[i]); continue; }
+        let j = i;
+        while (j + 1 < pts.length - 1 && inside(town, pts[j + 1])) j++;
+        const from = outFrom(town.centre, pts[i], town.r, Rm), to = outFrom(town.centre, pts[j], town.r, Rm);
+        out.push(from, ...roundTown(town.centre, from, to, Rm));
+        i = j;
+      }
+      chain.line = out;
+    }
+  }
+}
+
+/**
+ * Join the ends of any way left with no length (a junction moved out on to a station): they are one place, and a way from a
+ * place to itself would leave what lies beyond it cut off.
+ */
+function closeUp(S, chains, points) {
+  for (let i = chains.length - 1; i >= 0; i--) {
+    const chain = chains[i], length = chain.line.reduce((s, v, k) => s + (k ? metresBetween(chain.line[k - 1], v, S.Rm) : 0), 0);
+    if (length >= 5) continue;
+    // the station or town keeps its name
+    const named = (key) => points.get(key).station !== undefined || points.get(key).town !== undefined;
+    const [keep, drop] = named(chain.b) ? [chain.b, chain.a] : [chain.a, chain.b];
+    if (keep !== drop && named(drop)) continue;
+    chains.splice(i, 1);
+    for (const other of chains) { if (other.a === drop) other.a = keep; if (other.b === drop) other.b = keep; }
+  }
 }
 
 /** Stations along a finished road, metres apart: what its profile and earthworks are worked out on. */
@@ -359,7 +441,10 @@ export function buildRoads(W, S) {
       chains.push({ a: chain[0], b: chain.at(-1), cls, built, line: roundCorners(straighten(S, chain.map((k) => points.get(k))), S.Rm, std.minRadius) });
     }
   }
-  chains.push(...endAtStations(W, S, chains, points));
+  const towns = keepOff(W, S);
+  chains.push(...endAtStations(W, S, chains, points, towns));
+  skirtTowns(W, S, chains, points, towns);
+  closeUp(S, chains, points);
 
   const nodes = [], nodeId = new Map(), edges = [];
   const node = (k) => {

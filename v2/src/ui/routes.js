@@ -10,6 +10,7 @@ import { describeCrossings } from '../network/query.js';
 import { describeDamage } from '../ways/damage.js';
 import { surfaceOf } from '../surface/field.js';
 import { placeTown } from '../surface/towns.js';
+import { planWayTo } from '../settlement/quarters.js';
 import { fmtInt } from '../kernel/math.js';
 import { makeTown } from './settlement-view.js';
 
@@ -36,6 +37,14 @@ function ready(W, id) {
   } catch (e) { console.warn('town plan failed', e); }
 }
 
+/** An end out in a great city's quarters needs the quarters on the way to it. */
+function streetsTo(W, point) {
+  for (const placed of surfaceOf(W).towns.values()) {
+    const q = placed.plan.cropped && placed.ctx && placed.toPlan(point);
+    if (q && placed.covers(q[0], q[1])) planWayTo(placed.S, placed.ctx, placed.plan, q[0], q[1]);
+  }
+}
+
 function legList(legs) {
   return h('ol', { style: { maxHeight: '220px', overflowY: 'auto', margin: '6px 0 0', paddingLeft: '22px' } }, legs.map((l) => h('li', `${l.name} `, h('span', { class: 'dim' }, distance(l.metres)))));
 }
@@ -45,7 +54,7 @@ function run() {
   if (!W || !ends.from || !ends.to) return;
   if (world !== W) { world = W; }
   const { from, to } = ends;
-  for (const end of [from, to]) if (end.town !== undefined) ready(W, end.town);
+  for (const end of [from, to]) { if (end.town !== undefined) ready(W, end.town); else streetsTo(W, end.point); }
   const year = map.townStyle.year, graph = waysOf(W);
   const way = graph.route(from, to, { year });
   const title = h('b', `${from.name} → ${to.name}`);

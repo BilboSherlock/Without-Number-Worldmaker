@@ -143,10 +143,17 @@ export function planSites(plan, S, o) {
       for (const i of cells) { o.elev[i] = z; slope[i] = Math.min(slope[i], 0.004); }
     }
   };
+  // the ground the town can get to without putting to sea (a river it may bridge): a site is no use on any other
+  const reach = new Uint8Array(grid.n), walk = [grid.near(core.x, core.y)];
+  reach[walk[0]] = 1;
+  while (walk.length) {
+    const c = walk.pop();
+    for (let k = 0; k < 6; k++) { const j = grid.nbr[c * 6 + k]; if (j >= 0 && !reach[j] && water[j] !== 1) { reach[j] = 1; walk.push(j); } }
+  }
   const flatDry = (poly, maxSlope) => {
     // a later site never builds over an earlier one's gate, and leaves a road's width between precincts
     const footprint = rectFromPoly(poly);
-    if (blocksRoad(footprint)) return false;
+    if (blocksRoad(footprint) || !reach[grid.near(footprint.x, footprint.y)]) return false;
     if (sites.some((s) => nearRect(s.gate[0], s.gate[1], footprint, 24) || obbOverlap(footprint, s.rect, 28))) return false;
     const [x0, y0, x1, y1] = bbox(poly);
     let n = 0, bad = 0, sl = 0;
@@ -171,7 +178,7 @@ export function planSites(plan, S, o) {
 
   for (const need of needs) {
     let site = null;
-    if (need.type === 'port') site = planPort(plan, S, { ...o, waterAt, slopeAt, reservedAt, inFrame, flatDry, built, blocksRoad });
+    if (need.type === 'port') site = planPort(plan, S, { ...o, waterAt, slopeAt, reservedAt, inFrame, flatDry, built, blocksRoad, reach });
     else if (need.type === 'starport') site = planStarport(plan, S, { ...o, waterAt, reservedAt, flatDry, built });
     else if (need.type === 'airport') site = planAirport(plan, S, { ...o, waterAt, reservedAt, flatDry, built });
     else if (need.type === 'rail') site = planRail(plan, S, { ...o, waterAt, reservedAt, flatDry, built });
@@ -212,7 +219,7 @@ function planPort(plan, S, o) {
   const pop = S.pop;
   // shoreline: dry hexes touching water
   const shore = [], wetCell = (j) => water[j] > 0;
-  for (let i = 0; i < grid.n; i++) if (!water[i] && grid.interior(i) && grid.touches(i, wetCell)) shore.push(i);
+  for (let i = 0; i < grid.n; i++) if (!water[i] && o.reach[i] && grid.interior(i) && grid.touches(i, wetCell)) shore.push(i);
   if (!shore.length) return null;
   // where there is sea or lake shore the port is on it; a river is used only where there is nothing else and it is navigable
   const open = shore.filter((i) => grid.touches(i, (j) => water[j] === 1) && !grid.touches(i, (j) => water[j] === 2));

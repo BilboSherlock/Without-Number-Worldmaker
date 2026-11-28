@@ -7,6 +7,24 @@
 import { Occupancy, obbOverlap, corners } from './buildings.js';
 import { nearRect } from './sites.js';
 
+/** The longest stretch of water a town's own street may cross, metres: a river may be bridged, a strait may not. */
+const SEA = 120, RIVER = 400;
+
+/** Does a line cross more open water than a town would bridge? `water` is 1 for sea or lake, 2 for a river. */
+export function overOpenWater(grid, water, pts) {
+  const run = [0, 0, 0];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], len = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(len / grid.cs));
+    for (let k = 1; k <= n; k++) {
+      const at = grid.at(ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n), kind = at >= 0 ? water[at] : 0;
+      run[1] = kind === 1 ? run[1] + len / n : 0;
+      run[2] = kind === 2 ? run[2] + len / n : 0;
+      if (run[1] > SEA || run[2] > RIVER) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * @param {object} plan a finished plan
  * @param {{index: object}} o the index of the plan's streets

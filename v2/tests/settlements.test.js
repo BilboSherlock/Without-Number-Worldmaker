@@ -91,4 +91,9 @@ test('a great city goes on past its centre in quarters planned as the centre is,
   }
   assert.deepEqual(unsound, []);
   assert.ok(residents > expected * 0.75, `${residents} housed of ${expected}`);
+  // and the smallest, which are slivers of ground at the city's edges: their people too have homes
+  for (const [a, b] of quarters.slice(-5)) {
+    const { homes } = planQuarter(S, ctx, plan, a, b).plan;
+    assert.ok(homes.unhoused <= homes.households * 0.02, `quarter ${a},${b}: ${homes.unhoused} of ${homes.households} households have no home`);
+  }
 });

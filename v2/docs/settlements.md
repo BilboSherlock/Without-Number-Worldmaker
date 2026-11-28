@@ -60,10 +60,9 @@ The planner draws up to 3.6 × 2.4 km about the centre street by street. A city 
 **quarters** about 700 m across, each planned only when it is looked at, **by the same planner as the centre**: its
 ground is that nearer its middle than any other's, its main roads are the planet's roads and railways running on and the
 avenues that join neighbouring middles, and its streets, blocks, plots and buildings are grown from them as a town's are.
-A quarter keeps off the town's port, fields and station where they reach past the centre. Each takes about 0.3 s.
+A quarter keeps off the town's port, fields and station where they reach past the centre, and one that no way crosses is led a road in from the nearest. A corner of ground at the city's edge may front too few homes at the usual street spacing: it is laid again with its streets closer, until its people have homes, and leaves none of its ground open where it has little. No avenue of its own runs out across open water. Each takes about 0.3 s. Quarters join the route graph as they are planned.
 
-Not yet done: journeys are not routed through quarters; quarter disasters are not scarred; the footprint is the present
-one at every year of the timeline.
+Not yet done: quarter disasters are not scarred, and the footprint is the present one at every year of the timeline.
 
 ## Invariants
 

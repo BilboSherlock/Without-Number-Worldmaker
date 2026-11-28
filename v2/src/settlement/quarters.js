@@ -24,6 +24,8 @@ export const QUARTER = 700;
 const FRAME = QUARTER * 2.2;
 /** How many quarters a plan remembers before the oldest is let go. */
 const KEEP = 64;
+/** The street spacings a quarter is tried at, as shares of the usual, until its people have homes. */
+const SPACINGS = [1, 0.5, 0.3];
 const ROW = Math.sqrt(3) / 2;
 
 /** Ground a quarter may build on: past the window, and off any port, field or station of the town's that reaches out there. */
@@ -81,6 +83,21 @@ export function quartersIn(plan, x0, y0, x1, y1) {
     .map(([a, b]) => [a, b]);
 }
 
+/**
+ * Plan every quarter from the town's middle out to a point of its plan's frame, so that a journey to there has streets all
+ * the way. A point inside the window needs none.
+ */
+export function planWayTo(S, ctx, plan, x, y) {
+  const have = cityQuarters(plan), dx = x - plan.width / 2, dy = y - plan.height / 2;
+  if (Math.abs(dx) <= WINDOW[0] && Math.abs(dy) <= WINDOW[1]) return;
+  const n = Math.ceil(Math.hypot(dx, dy) / (QUARTER / 4)), seen = new Set();
+  for (let k = 0; k <= n; k++) {
+    const [a, b] = quarterAt(plan, (dx * k) / n, (dy * k) / n), key = `${a},${b}`;
+    if (!seen.has(key) && have.has(key)) planQuarter(S, ctx, plan, a, b);
+    seen.add(key);
+  }
+}
+
 /** A quarter already made, or undefined. */
 export const madeQuarter = (plan, a, b) => plan.quarters?.get(`${a},${b}`);
 
@@ -100,6 +117,7 @@ export function planQuarter(S, ctx, plan, a, b) {
   if (quarter) { made.delete(key); made.set(key, quarter); return quarter; }
   quarter = make(S, ctx, plan, a, b, cells);
   made.set(key, quarter);
+  plan.quarterVersion = (plan.quarterVersion ?? 0) + 1; // whatever reads the city's streets looks again
   if (made.size > KEEP) made.delete(made.keys().next().value);
   return quarter;
 }
@@ -164,6 +182,24 @@ function framed(lines, at, width, height) {
   return out;
 }
 
+/**
+ * A way into a quarter's ground where none runs through it: streets grow only from a way that is there, so one is led from
+ * the nearest point of those about to the middle of the ground. None is needed when a way already crosses it.
+ */
+function wayIn(lines, ground, inside, from) {
+  if (!ground.list.length) return [];
+  for (const line of lines) {
+    for (let i = 1; i < line.pts.length; i++) {
+      const [ax, ay] = line.pts[i - 1], [bx, by] = line.pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 20));
+      for (let k = 0; k <= n; k++) if (line.cls < 3 && inside(lerp(ax, bx, k / n), lerp(ay, by, k / n))) return [];
+    }
+  }
+  const pts = ground.list.map((c) => ground.point(...c)), mean = pts.reduce((m, [x, y]) => [m[0] + x / pts.length, m[1] + y / pts.length], [0, 0]);
+  const nearest = (list, to) => list.reduce((best, p) => (!best || Math.hypot(p[0] - to[0], p[1] - to[1]) < Math.hypot(best[0] - to[0], best[1] - to[1]) ? p : best), null);
+  const heart = nearest(pts, mean), roads = lines.filter((l) => l.cls < 3).flatMap((l) => l.pts);
+  return [{ pts: [nearest(roads, heart) ?? from, heart], cls: 1, name: undefined }];
+}
+
 function make(S, ctx, plan, a, b, cells) {
   const { footprint, tl } = plan, at = middle(plan, a, b), width = FRAME, height = (FRAME * 2) / 3;
   const open = (x, y) => clear(plan, x, y), city = (x, y) => open(x, y) && footprint.contains(x, y);
@@ -183,15 +219,20 @@ function make(S, ctx, plan, a, b, cells) {
   const builtAt = (x, y) => Math.min(S.year - 1, Math.round(S.founded + S.age * (0.02 + 0.93 * clamp((footprint.cost(x, y) ?? oldest) / oldest, 0, 1) ** 0.85)));
   // a quarter has no port, field or station of its own, no wall and no farms, and its share of the people
   const quarterS = { ...S, pop: people, planSeed: `${S.planSeed ?? S.seed}:quarter:${a},${b}`, facilities: [], industries: [], events: [] };
-  const own = generatePlan(quarterS, {
-    ...ctx,
-    quarter: {
-      at, width, height, people, inside, builtAt, city: footprint, datum: plan.datum, district: near?.district ?? 0,
-      outline: ground.outline(), radius: QUARTER * 0.7, Rfull: plan.Rfull,
-      centrality: clamp(1 - Math.hypot(...at) / Math.max(1, plan.Rfull), 0, 1),
-      // the planet's roads and railways run on past the centre; avenues are laid only on the city's own ground
-      roads: framed([...where(plan.farRoads ?? [], open), ...where(avenues(plan, a, b), city)], at, width, height),
-    },
-  });
+  const ways = [...where(plan.farRoads ?? [], open), ...where(avenues(plan, a, b), city)];
+  ways.push(...where(wayIn(ways, ground, inside, at), open));
+  const part = {
+    at, width, height, people, inside, builtAt, city: footprint, datum: plan.datum, district: near?.district ?? 0,
+    outline: ground.outline(), radius: QUARTER * 0.7, Rfull: plan.Rfull,
+    centrality: clamp(1 - Math.hypot(...at) / Math.max(1, plan.Rfull), 0, 1),
+    // the planet's roads and railways run on past the centre; avenues are laid only on the city's own ground
+    roads: framed(ways, at, width, height),
+  };
+  // a corner of ground may front too few homes at the usual street spacing: its streets are then laid closer
+  let own;
+  for (const spacing of SPACINGS) {
+    own = generatePlan(quarterS, { ...ctx, quarter: { ...part, spacing } });
+    if (!(own.homes?.unhoused > own.homes?.households * 0.02)) break;
+  }
   return { a, b, plan: own, S: quarterS, offset: [mx - own.width / 2, my - own.height / 2], people };
 }

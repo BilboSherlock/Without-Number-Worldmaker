@@ -35,7 +35,7 @@ import { pointInPoly, bbox as polyBox } from './geom.js';
 import { planSites, siteNeeds, nearRect } from './sites.js';
 import { Occupancy, footprintArea } from './buildings.js';
 import { growFootprint, WINDOW } from '../surface/footprint.js';
-import { validatePlan } from './validate.js';
+import { validatePlan, overOpenWater } from './validate.js';
 import { HexRaster } from './hexraster.js';
 import { standard, RURAL, MIN_JUNCTION } from '../ways/standards.js';
 
@@ -162,7 +162,8 @@ export function generatePlan(S, ctx) {
   const std = { high: standard('arterial', tl), street: standard('collector', tl), side: standard('local', tl), lane: standard('lane', tl) };
   const mainW = std.high.width;
   // railways and guideways have their own right of way: they are not streets, nothing fronts them and none branches off them
-  const clipped = quarter ? quarter.roads : W && town ? clipRoads(W, town, width, height) : [];
+  // (a quarter's avenue that would run out across open water is not built; the planet's roads have their own bridges)
+  const clipped = quarter ? quarter.roads.filter((r) => r.link || !overOpenWater(grid, water, r.pts)) : W && town ? clipRoads(W, town, width, height) : [];
   const lines = clipped.filter((r) => r.cls >= 3);
   let roads = clipped.filter((r) => r.cls < 3);
   if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R, avoid: lines.map((l) => headingFrom(plan.core, l)).filter(Boolean) });
@@ -274,7 +275,8 @@ export function generatePlan(S, ctx) {
   // local streets grow off the roads, generation by generation
   // an outpost is laid out as its patron's people laid it out
   const planned = S.colony?.economy.dependsOnPatron ? /grid|zones|compact/.test(S.colony.layout) : /Planned|Colonial|Military|Corporate/.test(S.origin ?? '') && tl >= 2 && rng.chance(0.75);
-  const sp0 = SPACING[tl] * (0.85 + 0.4 * (1 - S.wealth));
+  // (a quarter whose streets could not front its homes is laid again with them closer: quarters.js)
+  const sp0 = SPACING[tl] * (0.85 + 0.4 * (1 - S.wealth)) * (quarter?.spacing ?? 1);
   const loose = tl <= 2 ? 1 : 0.15; // how far a side street strays from square to the one it leaves
   const grow = (from, heading, cls, maxLen, parent, built, through = false) => { // `through`: an avenue crosses what it meets
     if (isWater(from[0], from[1]) || railAt(from[0], from[1])) return null; // nothing branches off in mid-bridge or off the line
@@ -415,7 +417,8 @@ export function generatePlan(S, ctx) {
         for (const id of mine) for (const p of streets[id].pts) for (const q of joined) { const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (d < bd) { bd = d; best = [p, q]; } }
         if (!best) continue;
         const pts = router(best[0], best[1]);
-        if (!pts || pts.length < 2) { if (mine.every((id) => !streets[id].main)) for (const id of mine) drop.add(id); continue; }
+        // (no bridge is thrown across open water to reach them)
+        if (!pts || pts.length < 2 || overOpenWater(grid, water, pts)) { if (mine.every((id) => !streets[id].main)) for (const id of mine) drop.add(id); continue; }
         // over water it is a bridge, and so a main way
         const wet = pts.some(([x, y], i) => isWater(x, y) || (i && isWater((x + pts[i - 1][0]) / 2, (y + pts[i - 1][1]) / 2)));
         const st = { id: streets.length, name: wet ? `${lang.name()} Bridge` : '', pts, cls: wet ? 3 : 2, main: wet, width: std.street.width, built: S.founded + S.age * 0.35 };
@@ -579,6 +582,9 @@ export function generatePlan(S, ctx) {
     for (const b of blocks) if (b !== marketBlock) b.open = false;
     if (blocks.length === 1) { marketBlock.open = false; marketBlock.use = 'Mixed'; } // one block is all there is: the market is the street in front of the houses
   }
+  // a sliver of a quarter has no room to leave much of it open: not where it is a block or two, or half of it would be
+  const ground = (list) => list.reduce((a, b) => a + b.area, 0);
+  if (quarter && (blocks.length < 3 || ground(blocks.filter((b) => b.open)) > ground(blocks) * 0.4)) for (const b of blocks) { b.open = false; if (b.use === 'market') b.use = 'Mixed'; }
   plan.blocks = blocks;
   plan.districtSeeds = seeds.map((sd) => ({ x: sd.x, y: sd.y, district: sd.district }));
 

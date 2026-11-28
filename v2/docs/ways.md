@@ -30,7 +30,7 @@ The profile follows the ground exactly wherever the ground is within the grade. 
 - A street that would climb harder than its grade turns along the contour.
 - A street arriving at another at a sliver turns to meet it square, or stops short as a close; none leaves a junction at a sliver.
 - Streets filling a gap leave the street they spring from near square to it.
-- Pieces cut off from the main network are joined to it (by a bridge where water lies between) or dropped if stubs.
+- Pieces cut off from the main network are joined to it (by a bridge where water lies between, never across open water: over 120 m of sea or lake, or 400 m of river) or dropped if stubs.
 - Lanes through large blocks are carried on to the streets they meet.
 
 ## Railways in towns
@@ -44,7 +44,7 @@ A railway or guideway keeps its own right of way. It is not a street: nothing fr
 - Planet roads are its edges and junctions.
 - A planned town is spliced in. Each of its main streets that is a planet road says which stretch of which road it is (`street.link`), so the planet edge is replaced by that very line, broken where streets meet it.
 - A town not yet planned is crossed on the planet road. Planning it later refines the graph without moving the way through.
-- A town's railways meet at one **station**, set back along its greatest line (`network/roads.js`): no line runs into the middle. A road takes people from the station into town, and the station yard of the plan starts where the lines end.
+- A town's railways meet at one **station**, set back along its greatest line (`network/roads.js`): no line runs into the middle. No other railway crosses that ring either: junctions inside it move out and passing lines go round. A road takes people from the station into town, and the station yard of the plan starts where the lines end.
 - Trains are boarded only at stations: in the graph each station's rails end on a platform reached on foot from its road.
 - Time: speeds by tech level from the standards (below). Journeys are chosen by the time that passes, nights included; the hours under way are told too. Climbing costs an hour for every 600 m on foot or by cart (Naismith's rule); fords delay only those.
 - A way is closed before the year it was built, and while it is broken.
@@ -90,7 +90,7 @@ In rough order of what they would unlock:
 2. **One corridor, one way.** A road link that shares a railway's line has no road beside the rails, except from a town's station into town.
 3. **Open-country routes are coarse.** They are chosen on hexes about 3.4 km across, then aligned. Where the ground is rough the engine cuts and tunnels; it does not yet lengthen the route into switchbacks.
 4. **Junctions are points.** Where planet roads meet there is no junction layout, and ways that cross do not know each other.
-5. **Beyond the central quarter** of a great city, streets are made only as they are looked at, so journeys there follow the planet's roads.
+5. **A great city's far quarters** are in the graph once planned; a journey to a point in one plans the quarters on the way. Quarters off that way stay unplanned and are not crossed.
 6. **Land does not answer back.** Embankments do not dam water, and roads do not move with erosion.
 7. A road shown in an early year has today's class.
 

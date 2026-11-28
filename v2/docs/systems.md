@@ -38,7 +38,7 @@ npm run find -- <word>        # where a thing is defined, who uses it, which mod
 | `npm test` | the check, fixture worlds made side by side, every test; prints only failures and the slowest | 1–2 min |
 | `npm test -- rail -t "boarded"` | only matching files and test names | |
 | `npm run golden` | accept the fixture worlds as they now are; a failure first says which stage moved and by how much | |
-| `npm run doctor` | fixture worlds: world rules, then telling towns planned and checked; `-- --vault` for your own worlds; `-- Vela` for one | 1 min; vault 10 min |
+| `npm run doctor` | fixture worlds: world rules and unjoined links, then telling towns and a great city's quarters planned and checked; `-- --vault` for your own worlds; `-- Vela` for one | 1 min; vault 10 min |
 | `npm run draw -- Earthlike largest --city` | town plans as PNG, with faults printed; `--vault`, `--span`, `--px` | seconds |
 | `npm run sweep` | 148 towns across every tech level and site, compared with the last run | 1 min |
 
