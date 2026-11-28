@@ -35,7 +35,7 @@ export function townGround(hit, grain = 0) {
   const plan = hit.placed.plan;
   switch (hit.kind) {
     case TOWN.STREET: return [190, 180, 155];
-    case TOWN.BUILDING: { const c = rgb(USE_COLOR[plan.buildings[hit.building].use] ?? '#b0a090'); return [c[0] * 0.75, c[1] * 0.72, c[2] * 0.7]; }
+    case TOWN.BUILDING: { const b = plan.buildings[hit.building]; if (b.roofColor) return b.roofColor; const c = rgb(USE_COLOR[b.use] ?? '#b0a090'); return [c[0] * 0.75, c[1] * 0.72, c[2] * 0.7]; }
     case TOWN.LOT: { const d = districtRgb(plan.blocks[hit.block].district); return [150 + d[0] * 0.12, 142 + d[1] * 0.12, 120 + d[2] * 0.12]; }
     case TOWN.PARK: return [124, 158, 90];
     case TOWN.VERGE: return grain > 0.2 ? [146, 142, 114] : [132, 148, 100];
@@ -65,10 +65,12 @@ const APRON = { apron: '#a1a6ab', pier: '#8d7d63', yard: '#867a6c' };
 
 const shade = (hex, f) => { const c = rgb(hex.startsWith('#') ? hex : '#bbbbbb'); return `rgb(${Math.round(clamp(c[0] * f, 0, 255))},${Math.round(clamp(c[1] * f, 0, 255))},${Math.round(clamp(c[2] * f, 0, 255))})`; };
 
-/** Colour of a building: by use, with variety for container stacks. */
+/** Colour of a building: its roof as built, its use where that is what is asked, with variety for container stacks. */
 function buildingColor(b, fill) {
   if (b.use === 'Stack') return CONTAINERS[Math.abs(Math.floor(b.x * 0.37 + b.y * 0.71)) % CONTAINERS.length];
-  return fill === 'use' || fill === 'district' || fill === 'none' ? shade(USE_COLOR[b.use] ?? '#bbb', 0.78 - b.storeys * 0.03) : shade('#b9a98a', 0.8);
+  if (fill === 'use') return shade(USE_COLOR[b.use] ?? '#bbb', 0.78 - Math.min(8, b.storeys) * 0.02);
+  if ((fill === 'none' || fill === 'district') && b.roofColor) return `rgb(${b.roofColor.join(',')})`;
+  return fill === 'none' || fill === 'district' ? shade(USE_COLOR[b.use] ?? '#bbb', 0.78) : shade('#b9a98a', 0.8);
 }
 
 const trace = (ctx, pts) => pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -164,6 +166,121 @@ function blockColor(S, fill, b) {
   }
 }
 
+/* ---------- close in: yards, roofs and what stands on them ---------- */
+
+const YARDS = {
+  garden: [126, 148, 92], yard: [166, 148, 116], court: [178, 166, 142], paving: [158, 156, 148], grave: [130, 144, 100], pen: [150, 128, 96], timber: [156, 130, 94],
+  stock: [158, 140, 112], vats: [140, 128, 110], racks: [150, 142, 118], slip: [150, 132, 104], spoil: [122, 114, 102], scrap: [112, 102, 94], play: [176, 152, 122], field: [168, 160, 96],
+};
+const rgbs = (c, f = 1) => `rgb(${Math.min(255, c[0] * f) | 0},${Math.min(255, c[1] * f) | 0},${Math.min(255, c[2] * f) | 0})`;
+/** The light comes from the north-west; a face looking at it is brighter. */
+const lit = (nx, ny) => 1 + 0.2 * ((-nx - ny) * Math.SQRT1_2);
+
+/** The plan rectangle the canvas shows, or null where it cannot be told. */
+function seen(ctx) {
+  if (!ctx.getTransform || !ctx.canvas) return null;
+  const m = ctx.getTransform().inverse(), w = ctx.canvas.width, h = ctx.canvas.height;
+  const xs = [], ys = [];
+  for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) { xs.push(m.a * x + m.c * y + m.e); ys.push(m.b * x + m.d * y + m.f); }
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+const within = (box, x, y, r) => !box || (x + r > box[0] && y + r > box[1] && x - r < box[2] && y - r < box[3]);
+
+function path(ctx, pts) { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); }
+function face(ctx, pts, color) { path(ctx, pts); ctx.fillStyle = color; ctx.fill(); }
+function strokes(ctx, lines, color, width) { ctx.beginPath(); for (const [a, b] of lines) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); } ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
+const mid = (a, b, t = 0.5) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+/** A yard: its ground, and what is set out on it. */
+function paintYard(ctx, f, k) {
+  if (f.kind === 'tree') {
+    ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.arc(f.x + f.r * 0.35, f.y + f.r * 0.35, f.r, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#4f7a38'; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(190,215,130,.35)'; ctx.beginPath(); ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.3, f.r * 0.5, 0, TAU); ctx.fill();
+    return;
+  }
+  if (f.kind === 'sails') return;
+  const base = YARDS[f.kind] ?? YARDS.yard, [a, b, c, d] = f.poly;
+  face(ctx, f.poly, rgbs(base));
+  if (k < 3) return;
+  const long = Math.hypot(d[0] - a[0], d[1] - a[1]), across = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const rows = (step) => Array.from({ length: Math.max(0, Math.floor(long / step) - 1) }, (_, i) => { const t = ((i + 1) * step) / long; return [mid(a, d, t), mid(b, c, t)]; });
+  const cols = (step) => Array.from({ length: Math.max(0, Math.floor(across / step) - 1) }, (_, i) => { const t = ((i + 1) * step) / across; return [mid(a, b, t), mid(d, c, t)]; });
+  if (f.kind === 'garden') strokes(ctx, rows(1.4), 'rgba(80,100,50,.35)', 0.35);
+  else if (f.kind === 'timber') strokes(ctx, cols(1.1), 'rgba(96,66,40,.7)', 0.45);
+  else if (f.kind === 'racks') strokes(ctx, rows(2.2), 'rgba(80,60,44,.6)', 0.25);
+  else if (f.kind === 'slip') strokes(ctx, cols(2.4), 'rgba(80,62,46,.6)', 0.3);
+  else if (f.kind === 'grave') strokes(ctx, rows(3), 'rgba(200,200,190,.55)', 0.3);
+  else if (f.kind === 'pen') { path(ctx, f.poly); ctx.strokeStyle = '#5d4a34'; ctx.lineWidth = 0.35; ctx.stroke(); }
+  else if (f.kind === 'vats' || f.kind === 'stock') for (let i = 1; i < across / 2.6; i++) for (let j = 1; j < long / 2.6; j++) { const p = mid(mid(a, b, (i * 2.6) / across), mid(d, c, (i * 2.6) / across), (j * 2.6) / long); ctx.fillStyle = f.kind === 'vats' ? '#6d5a48' : '#8d7a60'; ctx.beginPath(); ctx.arc(p[0], p[1], 0.75, 0, TAU); ctx.fill(); }
+}
+
+/** One part of a building seen from above: its roof's faces shaded by the way they lie. */
+function paintRoof(ctx, b, p, k) {
+  const roof = b.roofColor ?? [150, 140, 130], wall = b.wallColor ?? [140, 130, 115], line = Math.max(0.18, 1 / k);
+  if (p.role === 'chimney' || p.role === 'mast') {
+    ctx.fillStyle = p.role === 'mast' ? '#d8d8d8' : '#5a4038'; ctx.beginPath(); ctx.arc(p.x, p.y, p.w / 2, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#1c1614'; ctx.beginPath(); ctx.arc(p.x, p.y, p.w / 5, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(p.x, p.y, Math.min(14, p.storeys * 1.2), p.w * 0.45);
+    return;
+  }
+  if (p.round) {
+    const r = p.w / 2;
+    if (p.roof === 'none') { ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.82, 0, TAU); ctx.strokeStyle = rgbs(wall); ctx.lineWidth = r * 0.34; ctx.stroke(); return; }
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fillStyle = rgbs(p.role === 'tank' ? [160, 166, 170] : roof); ctx.fill();
+    if (p.roof === 'cone') for (let i = 0; i < 10; i++) { const t0 = (i / 10) * TAU, t1 = ((i + 1) / 10) * TAU, m = (t0 + t1) / 2; face(ctx, [[p.x, p.y], [p.x + Math.cos(t0) * r, p.y + Math.sin(t0) * r], [p.x + Math.cos(t1) * r, p.y + Math.sin(t1) * r]], rgbs(roof, lit(Math.cos(m), Math.sin(m)))); }
+    else if (p.roof === 'dome') { ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.beginPath(); ctx.arc(p.x - r * 0.3, p.y - r * 0.3, r * 0.45, 0, TAU); ctx.fill(); }
+    else { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = line; ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.72, 0, TAU); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(30,22,18,.7)'; ctx.lineWidth = line; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
+    return;
+  }
+  const c = Math.cos(p.a), s = Math.sin(p.a), at = (u, v) => [p.x + c * u - s * v, p.y + s * u + c * v], hw = p.w / 2, hh = p.h / 2;
+  const q = [at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh)];
+  if (p.role === 'stall') { face(ctx, q, '#c9b48a'); strokes(ctx, [0.25, 0.5, 0.75].map((t) => [mid(q[0], q[1], t), mid(q[3], q[2], t)]), '#a8483c', 0.35); }
+  else if (p.role === 'headframe') { face(ctx, q, '#6a6660'); strokes(ctx, [[q[0], q[2]], [q[1], q[3]]], '#d8d4cc', 0.7); }
+  else if (p.role === 'wheel') { face(ctx, q, '#6c5036'); strokes(ctx, [0.2, 0.4, 0.6, 0.8].map((t) => [mid(q[0], q[3], t), mid(q[1], q[2], t)]), '#3d2c1e', 0.3); }
+  else if (p.roof === 'none' || p.role === 'wall') face(ctx, q, rgbs(wall, 0.75));
+  else if (p.roof === 'flat') {
+    face(ctx, q, rgbs(roof, 1.04));
+    const e = Math.min(0.5, hw * 0.2, hh * 0.2);
+    path(ctx, [at(-hw + e, -hh + e), at(hw - e, -hh + e), at(hw - e, hh - e), at(-hw + e, hh - e)]); ctx.strokeStyle = rgbs(wall, 0.82); ctx.lineWidth = Math.max(line, e); ctx.stroke();
+  } else if (p.roof === 'dome') { face(ctx, q, rgbs(roof)); ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.ellipse(...at(-hw * 0.2, -hh * 0.2), hw * 0.6, hh * 0.6, p.a, 0, TAU); ctx.fill(); }
+  else if (p.roof === 'saw') {
+    const n = Math.max(2, Math.round(p.h / 6));
+    for (let i = 0; i < n; i++) { const v0 = -hh + (p.h * i) / n, v1 = -hh + (p.h * (i + 1)) / n, vm = v0 + (v1 - v0) * 0.72; face(ctx, [at(-hw, v0), at(hw, v0), at(hw, vm), at(-hw, vm)], rgbs(roof, 1.02)); face(ctx, [at(-hw, vm), at(hw, vm), at(hw, v1), at(-hw, v1)], 'rgb(150,185,200)'); }
+  } else {
+    // a pitched roof: the ridge runs along the named side, or the longer one
+    const along = p.ridge ? p.ridge === 'u' : p.w >= p.h, L = along ? hw : hh, S2 = along ? hh : hw;
+    const pt = (l, t) => (along ? at(l, t) : at(t, l));
+    const n = along ? [-s, c] : [c, s], e = along ? [c, s] : [-s, c];
+    const inset = p.roof === 'hip' || p.roof === 'cone' ? Math.min(S2, L) : 0;
+    face(ctx, [pt(-L, -S2), pt(L, -S2), pt(L - inset, 0), pt(-L + inset, 0)], rgbs(roof, lit(-n[0], -n[1])));
+    face(ctx, [pt(-L, S2), pt(L, S2), pt(L - inset, 0), pt(-L + inset, 0)], rgbs(roof, lit(n[0], n[1])));
+    if (inset) {
+      face(ctx, [pt(-L, -S2), pt(-L, S2), pt(-L + inset, 0)], rgbs(roof, lit(-e[0], -e[1])));
+      face(ctx, [pt(L, -S2), pt(L, S2), pt(L - inset, 0)], rgbs(roof, lit(e[0], e[1])));
+    }
+    strokes(ctx, [[pt(-L + inset, 0), pt(L - inset, 0)]], 'rgba(35,24,18,.55)', line);
+  }
+  path(ctx, q); ctx.strokeStyle = 'rgba(30,22,18,.65)'; ctx.lineWidth = line; ctx.stroke();
+}
+
+/** Everything of the buildings seen close: yards first, then shadows, then roofs. */
+function paintDetail(ctx, plan, o, tinted) {
+  const { k, year = Infinity } = o, box = seen(ctx);
+  const list = plan.buildings.filter((b) => b.built <= year && within(box, b.x, b.y, Math.max(b.w, b.h) + 30));
+  for (const b of list) for (const f of b.yard ?? []) paintYard(ctx, f, k);
+  // shadows fall to the south-east, longer for taller buildings
+  ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.beginPath();
+  for (const b of list) { const reach = Math.min(8, 0.9 * b.storeys); partsPath(ctx, { parts: (b.parts ?? [b]).filter((p) => p.role !== 'stall').map((p) => ({ ...p, x: p.x + reach * 0.6, y: p.y + reach * 0.6 })) }); }
+  ctx.fill('nonzero');
+  for (const b of list) {
+    if (b.use === 'Stack' || !b.roofColor || tinted) { ctx.fillStyle = buildingColor(b, o.fill); ctx.beginPath(); partsPath(ctx, b); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 0.4 / k; ctx.stroke(); continue; }
+    for (const p of b.parts) paintRoof(ctx, b, p, k);
+  }
+  for (const b of list) for (const f of b.yard ?? []) if (f.kind === 'sails') strokes(ctx, [0, 1, 2, 3].map((i) => { const t = 0.4 + (i * Math.PI) / 2; return [[f.x, f.y], [f.x + Math.cos(t) * f.r, f.y + Math.sin(t) * f.r]]; }), '#e8e0cc', 0.9);
+}
+
 /**
  * The town as it stood in `year`: fields, blocks, sites, streets, lots, buildings, walls and the selection.
  * @param {CanvasRenderingContext2D} ctx its transform maps plan metres to pixels
@@ -224,7 +341,9 @@ export function paintPlan(ctx, plan, S, o) {
       }
     }
   }
-  if (L.has('buildings') && k * 8 > 1.1) {
+  // from a pixel and a half to the metre the yards, roof faces and shadows can be told apart
+  if (L.has('buildings') && k >= 1.5) paintDetail(ctx, plan, o, fill === 'use');
+  else if (L.has('buildings') && k * 8 > 1.1) {
     const byColor = new Map();
     for (const b of plan.buildings) {
       if (b.built > year) continue;

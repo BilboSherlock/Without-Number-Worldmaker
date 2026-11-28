@@ -70,13 +70,14 @@ export class Rng {
 
   pick(arr) { return arr[Math.floor(this.next() * arr.length)]; }
 
-  /** Pick from `{w}`-weighted items (key configurable). */
+  /** Pick by weight: `{w}`-weighted items, another key, or a function giving each item's weight. */
   weighted(items, key = 'w') {
+    const weight = typeof key === 'function' ? key : (it) => it[key];
     let total = 0;
-    for (const it of items) total += it[key];
+    for (const it of items) total += weight(it);
     let r = this.next() * total;
     for (const it of items) {
-      r -= it[key];
+      r -= weight(it);
       if (r <= 0) return it;
     }
     return items[items.length - 1];

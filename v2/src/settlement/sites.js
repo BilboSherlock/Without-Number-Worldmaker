@@ -17,8 +17,8 @@ import { clamp, lerp } from '../kernel/math.js';
 import { railHeadingAt } from '../network/clip.js';
 import { pointInPoly, bbox } from './geom.js';
 import { corners, obbOverlap } from './buildings.js';
+import { builtDensity } from './programme.js';
 
-const DENSITY = [0.008, 0.012, 0.018, 0.022, 0.028]; // people per m² of built ground, as the town plan assumes
 
 /** Oriented rectangle polygon (positive area) centred at (cx, cy), `w` along angle `a`. */
 export function rectPoly(cx, cy, a, w, h) {
@@ -36,7 +36,7 @@ export function portDims(tl, pop, river, harbour = 1) {
   let L = clamp(tonnes / [150, 250, 600, 1500, 2500][t], [20, 30, 40, 60, 60][t], river ? [160, 220, 500, 900, 900][t] : [220, 300, 900, 2200, 2200][t]);
   let D = t <= 1 ? clamp(30 + L * 0.2, 28, 70) : t === 2 ? clamp(60 + L * 0.12, 60, 190) : clamp(100 + L * 0.15, 100, 460);
   // a port never swallows its town: cap it at about an eighth of the built area, scaling quay and yard together
-  const cap = (pop / DENSITY[tl]) * 0.125, f = Math.min(1, Math.sqrt(cap / (L * D)));
+  const cap = (pop / builtDensity(tl, pop)) * 0.125, f = Math.min(1, Math.sqrt(cap / (L * D)));
   return { L: Math.max(20, L * f), D: Math.max(20, D * f) };
 }
 
@@ -47,7 +47,7 @@ export function townRiverWidth(S, ctx) {
     const hit = surfaceOf(W).nearestLine('river', townVector(W, town), 2500, 20);
     return hit ? lerp(hit.seg.wa, hit.seg.wb, hit.t) : 0;
   }
-  return S.site === 'River' ? clamp(Math.min(Math.sqrt(S.pop / DENSITY[clamp(Math.floor(+ctx.world?.tech || 0), 0, 4)] / Math.PI), 1500) * 0.06, 10, 160) : 0;
+  return S.site === 'River' ? clamp(Math.min(Math.sqrt(S.pop / builtDensity(+ctx.world?.tech || 0, S.pop) / Math.PI), 1500) * 0.06, 10, 160) : 0;
 }
 
 /** A landing field: pads on a 150 m pitch, a terminal strip, hangars and tanks. Shrinks the pad count to fit `maxSide`. */

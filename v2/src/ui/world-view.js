@@ -177,7 +177,7 @@ function partName(entry, hit) {
 /** A few words for a part of a town under the pointer. */
 function townPartText(entry, hit) {
   const { plan, S } = entry;
-  if (hit.type === 'building') { const b = plan.buildings[hit.index]; return `${b.use} building · ${b.storeys} storey(s) · built ${b.built}`; }
+  if (hit.type === 'building') { const b = plan.buildings[hit.index]; return `${b.name ?? b.shape ?? `${b.use} building`} · ${b.storeys} storey(s) · built ${b.built}`; }
   if (hit.type === 'block') { const b = plan.blocks[hit.index]; return `${S.districts[b.district].name} · ${b.use} block`; }
   if (hit.type === 'street') return plan.streets[hit.index].name;
   if (hit.type === 'place') return plan.places[hit.index].name;

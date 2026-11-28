@@ -12,6 +12,7 @@ import { asList, baseOf } from '../sector/vault.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
 import { TRADE_TYPES } from '../data/trade.js';
 import { regionPage } from './region-view.js';
+import { floorPlans } from '../settlement/rooms.js';
 
 const PAGES = ['Overview', 'Map', 'Places', 'Region', 'Community', 'Economy', 'History', 'Campaign', 'Data'];
 let page = 'Overview', map, view, content, railEl, inspEl, nav, playTimer = null;
@@ -223,6 +224,8 @@ function overview(e, S) {
     h('div', { class: 'tags' }, S.tags.map((t) => h('span', { class: `tag`, title: t.summary }, t.name))),
     h('h2', 'Site'), kv([['Type', h('span', S.site, ' ', src(S, 'site'))], S.siteDetail ? ['Ground', `${S.siteDetail.elevation} m, ${S.siteDetail.annualTempC} °C, ${S.siteDetail.rainfallMm} mm rain a year`] : ['Ground', 'not simulated'], S.siteDetail?.hazards?.length ? ['Hazards', S.siteDetail.hazards.join(', ')] : null].filter(Boolean)),
     h('h2', 'Infrastructure'), kv([['Transport', S.infrastructure.transport.join(', ')], ['Power', S.infrastructure.power.join(', ')], ['Water', S.infrastructure.water.join(', ')], ['Critical systems', S.critical.join(', ')]]),
+    // known once the town has been planned
+    e.plan?.homes ? [h('h2', 'Buildings'), kv([['Built with', e.plan.fabric.summary], ['Homes', `${fmtInt(e.plan.homes.households)} households of about ${e.plan.homes.size} people`], ['Doubled up', e.plan.homes.crowded ? `${fmtInt(e.plan.homes.crowded)} households, for want of room` : ''], ['Without a home', e.plan.homes.unhoused ? `${fmtInt(e.plan.homes.unhoused)} households` : '']])] : null,
     h('h2', 'Outlook'), h('p', `The settlement is ${S.trend?.toLowerCase() ?? 'stable'}. ${S.problems[0] ? `The most pressing trouble: ${S.problems[0].text.toLowerCase()}.` : ''}`),
     W ? null : h('div', { class: 'note' }, 'The planet has not been simulated, so the map and the site details are synthetic until it is.')));
 }
@@ -262,7 +265,7 @@ function mapPage(e, S) {
 function hover(hit, e) {
   if (!hit) return;
   const p = e.plan, S = e.S;
-  if (hit.type === 'building') { const b = p.buildings[hit.index]; status(`${b.use} · ${b.storeys} storey(s) · ${b.mat} · built ${b.built}`); }
+  if (hit.type === 'building') { const b = p.buildings[hit.index]; status(`${b.name ?? b.shape ?? b.use} · ${b.storeys} storey(s) · ${b.mat} · built ${b.built}`); }
   else if (hit.type === 'block') { const b = p.blocks[hit.index]; status(`${S.districts[b.district].name} · ${b.use} block · ${fmtInt(b.area)} m²`); }
   else if (hit.type === 'street') status(p.streets[hit.index].name);
   else if (hit.type === 'ground') status(`${hit.water ? 'water' : 'ground'} · ${Math.round(hit.elev)} m above the water${hit.hex ? ` · ${hit.hex}` : ''}`);
@@ -278,9 +281,17 @@ function inspect(hit, e, target = inspEl) {
   if (!hit) { inspEl.append(h('p', { class: 'dim' }, 'Click the map to inspect a district, block, building, gate or place.')); return; }
   if (hit.type === 'building') {
     const b = p.buildings[hit.index], d = S.districts[b.district], site = b.site ? p.sites?.[b.siteId] : null, area = b.area ?? b.w * b.h;
-    inspEl.append(h('h1', b.facility ? S.facilities.find((f) => f.key === b.facility)?.name ?? 'Building' : site ? (b.shape ?? b.use) : `${b.use} building`), h('div', { class: 'sub' }, `${site ? site.name : d?.name ?? ''} · ${b.storeys} storey${b.storeys > 1 ? 's' : ''}`),
-      kv([['Address', b.number && b.street >= 0 ? `${b.number} ${p.streets[b.street]?.name ?? ''}` : ''], ['Use', b.use], ['Shape', b.shape && b.shape !== 'rectangle' ? b.shape : ''], ['Footprint', `${fmtInt(area)} m² (${Math.round(b.w)} × ${Math.round(b.h)} m overall)`], ['Floor area', `${fmtInt(area * b.storeys)} m²`], ['Material', b.mat], ['Built', String(b.built)], ['Residents', site ? 'workplace' : String(b.residents)], ['Facility', b.facility ?? ''], ['Part of', site?.name ?? '']]),
-      ...(site ? [] : [floorPlan(b)]));
+    const facility = b.facility ? S.facilities.find((f) => f.key === b.facility) : null;
+    const type = b.shape ? b.shape.charAt(0).toUpperCase() + b.shape.slice(1) : `${b.use} building`;
+    const roof = b.roof ? `${b.roofShape === 'flat' ? 'flat' : b.roofShape === 'dome' ? 'domed' : b.roofShape === 'hip' ? 'hipped' : b.roofShape === 'mono' ? 'single-pitch' : 'gabled'}, ${b.roof}` : '';
+    const lot = b.lot !== undefined ? p.lots[b.lot] : null;
+    inspEl.append(h('h1', b.name ?? type), h('div', { class: 'sub' }, `${site ? site.name : d?.name ?? ''} · ${b.storeys} storey${b.storeys > 1 ? 's' : ''}`),
+      kv([['Address', b.number && b.street >= 0 ? `${b.number} ${p.streets[b.street]?.name ?? ''}` : ''], ['Type', type], ['Use', b.use],
+        ['Lived in by', b.households ? `${fmtInt(b.households)} household${b.households > 1 ? 's' : ''}, ${fmtInt(b.residents)} people` : site ? 'workplace' : ''],
+        ['Built for', b.households && b.rank ? RANK_NAMES[b.rank] : ''], ['Walls', b.mat], ['Roof', roof], ['Condition', b.condition], ['Built', String(b.built)],
+        ['Footprint', `${fmtInt(area)} m²`], ['Floor area', `${fmtInt(b.floor ?? area * b.storeys)} m²`], ['Plot', lot ? `${Math.round(lot.w)} m of front, ${Math.round(lot.h)} m deep` : ''],
+        ['Purpose', facility?.purpose ?? (b.business ? b.why : '')], ['Part of', site?.name ?? '']]),
+      ...(site || !b.type || NO_ROOMS.has(b.type) ? [] : [floorPlanOf(b)]));
   } else if (hit.type === 'block') {
     const b = p.blocks[hit.index], d = S.districts[b.district], n = p.buildings.filter((x) => x.block === b.id);
     inspEl.append(h('h1', `${d.name} block ${b.id}`), h('div', { class: 'sub' }, `${b.use} · ${d.type}`), kv([['Bounded by', (b.streets ?? []).map((id) => p.streets[id]?.name).filter(Boolean).slice(0, 6).join(', ')], ['Area', `${fmtInt(b.area)} m²`], ['Buildings', String(n.length)], ['People', fmtInt(n.reduce((a, x) => a + x.residents, 0))], ['Built from', String(b.firstBuilt ?? b.built)], b.scar ? ['Scar', `${b.scar.kind} in ${b.scar.year}${b.ruined ? ', still empty' : `, rebuilt ${b.built}`}`] : null, ['Wealth', `${Math.round(b.wealth * 100)}%`], ['Density', `${Math.round(b.density * 100)}%`], ['Open ground', b.open ? 'yes (square, close or park)' : '']].filter(Boolean)));
@@ -293,14 +304,23 @@ function inspect(hit, e, target = inspEl) {
   else inspEl.append(h('h1', hit.water ? 'Water' : 'Open ground'), h('div', { class: 'sub' }, `${Math.round(hit.elev)} m above the datum`));
 }
 
-/** A deterministic floor plan: rooms suited to the building, one per storey. */
-function floorPlan(b) {
-  const rooms = { Residential: ['Hall', 'Kitchen', 'Bedchamber', 'Store'], Commercial: ['Shopfront', 'Counting room', 'Store', 'Stair'], Industrial: ['Workfloor', 'Store', 'Office', 'Yard'], Civic: ['Hall', 'Chamber', 'Archive', 'Stair'], Religious: ['Nave', 'Chancel', 'Vestry', 'Cloister'], Military: ['Guardroom', 'Armoury', 'Barracks', 'Mess'] }[b.use] ?? ['Room', 'Room', 'Store'];
-  const rng = (i) => ((b.x * 7 + b.y * 13 + i * 31) % 1 + 1) % 1;
-  const W = 180, H = Math.round(180 * Math.min(1.6, Math.max(0.6, b.h / b.w)));
-  const cells = rooms.map((r, i) => `<rect x="${(i % 2) * (W / 2)}" y="${Math.floor(i / 2) * (H / 2)}" width="${W / 2}" height="${H / 2}" fill="none" stroke="currentColor"/><text x="${(i % 2) * (W / 2) + 6}" y="${Math.floor(i / 2) * (H / 2) + 16}" font-size="10" fill="currentColor">${r}</text>`).join('');
-  void rng;
-  return h('div', { html: `<svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="width:100%;color:var(--text-dim);margin-top:10px"><rect x="0" y="0" width="${W}" height="${H}" fill="none" stroke="var(--accent)" stroke-width="2"/>${cells}<path d="M${W / 2 - 12} ${H} h24" stroke="var(--accent)" stroke-width="4"/></svg><div class="faint small">Ground floor; the street side is at the bottom and the way in is marked.</div>` });
+const RANK_NAMES = { elite: 'the leading families', middle: 'merchants and officials', craft: 'craft households', labour: 'working households', poor: 'the poor', clergy: 'clergy', farm: 'farming households', military: 'soldiers' };
+/** What has no rooms to show. */
+const NO_ROOMS = new Set(['well', 'ruin', 'mast', 'pens', 'scrapyard', 'fuel', 'windmill', 'arena']);
+
+/** The floor plans of a building, storey by storey, the street at the foot of each. */
+function floorPlanOf(b) {
+  const plan = floorPlans(b), W = 240, k = Math.min(W / plan.w, 200 / plan.h), w = plan.w * k, h2 = plan.h * k;
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const draw = (storey, i) => {
+    const rooms = storey.rooms.map((r) => {
+      const x = r.x * k, y = h2 - (r.y + r.h) * k, fits = r.w * k > r.name.length * 4.6 + 4 && r.h * k > 12;
+      return `<rect x="${x}" y="${y}" width="${r.w * k}" height="${r.h * k}" fill="none" stroke="currentColor" stroke-width="1"><title>${esc(r.name)}: ${(r.w * r.h).toFixed(1)} m²</title></rect>${fits ? `<text x="${x + 4}" y="${y + 11}" font-size="8.5" fill="currentColor">${esc(r.name)}</text>` : ''}`;
+    }).join('');
+    const door = i === 0 ? `<path d="M${w / 2 - 8} ${h2} h16" stroke="var(--panel)" stroke-width="4"/><path d="M${w / 2 - 8} ${h2} a16 16 0 0 1 16 -16 v16" fill="none" stroke="var(--accent)"/>` : '';
+    return `<div class="faint small" style="margin-top:8px">${esc(storey.name)}</div><svg viewBox="-3 -3 ${w + 6} ${h2 + 6}" style="width:100%;max-width:${W + 20}px;color:var(--text-dim)"><rect x="0" y="0" width="${w}" height="${h2}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>${rooms}${door}</svg>`;
+  };
+  return h('div', { html: `<div class="faint small" style="margin-top:10px">Main range, ${plan.w.toFixed(1)} × ${plan.h.toFixed(1)} m; the street is at the foot.</div>${plan.storeys.map(draw).join('')}` });
 }
 
 /** The country around the settlement: the planet's own towns, ruins, roads and rivers within reach, with distance and bearing. */

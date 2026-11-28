@@ -9,7 +9,7 @@ import { nearRect } from './sites.js';
 
 /**
  * @param {object} plan a finished plan
- * @param {{index?: object, street?: Uint8Array}} o the street index (graph plans) or the street raster (raster plans)
+ * @param {{index: object}} o the index of the plan's streets
  */
 export function validatePlan(plan, o) {
   const { grid, water } = plan, cs = grid.cs;
@@ -22,7 +22,7 @@ export function validatePlan(plan, o) {
   for (const b of plan.buildings) {
     const parts = b.parts ?? [{ x: b.x, y: b.y, w: b.w, h: b.h, a: b.a, round: false }];
     // 1. overlap with a building already seen (parts of one building are allowed to touch each other)
-    const hit = occ.collides(parts, 0.05);
+    const hit = occ.collides(parts, -0.05); // walls may be shared
     if (hit) { out.overlaps++; note('overlap', b); }
     occ.add(parts);
     let wet = false, onSt = false, inFrame = true;
@@ -30,8 +30,7 @@ export function validatePlan(plan, o) {
       for (const [x, y] of [...corners(p), [p.x, p.y]]) {
         if (x < 0 || y < 0 || x > plan.width || y > plan.height) inFrame = false;
         else if (water[cell(x, y)]) wet = true;
-        if (o.index && !o.index.clear(x, y, 0.05)) onSt = true;
-        if (!o.index && o.street && o.street[cell(x, y)]) onSt = true;
+        if (!o.index.clear(x, y, 0.05)) onSt = true;
       }
     }
     if (!inFrame) { out.outOfFrame++; note('out of frame', b); }

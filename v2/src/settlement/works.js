@@ -92,6 +92,8 @@ const UTILITY_DEFS = [
 ];
 
 function utilities(plan, S, rng, out) {
+  const living = new Map(); // block → the people who live in it
+  for (const x of plan.buildings) if (x.residents) living.set(x.block, (living.get(x.block) ?? 0) + x.residents);
   const { blocks, street, grid, cs, water, elev, tl } = plan;
   const sealed = S.facilities.some((f) => f.key === 'lifesupport');
   const defs = sealed ? [...UTILITY_DEFS, { key: 'air', name: 'Air', maturity: [1, 1, 1, 1, 1], fails: 'the habitat is lethal within hours', needs: 'air' }] : UTILITY_DEFS;
@@ -143,7 +145,7 @@ function utilities(plan, S, rng, out) {
       if (informal && tl >= 3 && def.key !== 'comms') ok = false;
       if (b.open) ok = ok && def.key !== 'drains';
       b.util[def.key] = ok;
-      const pop = plan.buildings.filter((x) => x.block === b.id).reduce((a, x) => a + x.residents, 0);
+      const pop = living.get(b.id) ?? 0;
       total += b.area; peopleTotal += pop;
       if (ok) { served += b.area; people += pop; }
       const dn = S.districts[b.district]?.name;

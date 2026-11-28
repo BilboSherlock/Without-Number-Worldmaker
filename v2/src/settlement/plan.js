@@ -10,7 +10,7 @@
  *      laid out and wandering where it grew, stopping at water, steep ground, other streets and the town's edge; wherever ground
  *      inside the built area is still far from a street, one grows toward it.
  *   3. Blocks: the spaces the network encloses; any too large for its place are opened by lanes. Each takes a district and a date.
- *   4. Buildings: laid along each block's street fronts, sized by use, wealth and technology, housing the simulated population.
+ *   4. Buildings (build.js, docs/buildings.md): the households and everything that serves them, on plots cut along the streets.
  *   5. Walls, gates and fields where the technology and the facilities call for them.
  * Every layer reads only the ones beneath it, and everything is deterministic from the settlement's seed. A great city is drawn
  * as its central three kilometres, because street-level detail beyond that is sprawl.
@@ -28,19 +28,19 @@ import { streetRouter } from './streetroute.js';
 import { levelForKm } from '../kernel/hexgrid.js';
 import { buildWorks } from './works.js';
 import { buildStreetGraph, facesToBlocks } from './graph.js';
-import { lotsAndBuildings, StreetIndex } from './lots.js';
+import { StreetIndex } from './parcels.js';
+import { buildTown } from './build.js';
+import { builtDensity } from './programme.js';
 import { pointInPoly, bbox as polyBox } from './geom.js';
 import { planSites, siteNeeds } from './sites.js';
-import { Occupancy, obbOverlap, corners } from './buildings.js';
+import { Occupancy, footprintArea } from './buildings.js';
 import { validatePlan } from './validate.js';
 import { HexRaster } from './hexraster.js';
 import { standard, RURAL, MIN_JUNCTION } from '../ways/standards.js';
 
 /** The frame is this many cells (of side `cs`) across and down. */
 const GW = 360, GH = 240;
-const DENSITY = [0.008, 0.012, 0.018, 0.022, 0.028]; // people per m² of built ground, by tech level
 const SPACING = [62, 74, 95, 130, 160]; // street spacing in metres
-const MATERIALS = [['timber', 'wattle and daub', 'thatch and cob'], ['timber', 'stone', 'timber and plaster'], ['stone', 'brick', 'timber and slate'], ['brick', 'concrete', 'steel frame'], ['concrete', 'composite', 'glass and steel'], ['composite', 'glass and steel', 'smart ceramic']];
 const STREET_WORDS = ['Street', 'Lane', 'Row', 'Way', 'Road', 'Walk', 'Close', 'Terrace'];
 const MAIN_WORDS = ['High Street', 'Road', 'Highway', 'Pike', 'Avenue', 'Causeway'];
 /**
@@ -52,7 +52,7 @@ export function generatePlan(S, ctx) {
   const tl = clamp(Math.floor(+ctx.world.tech || 0), 0, 4);
   const rng = new Rng(`${S.planSeed ?? S.seed}:plan`), noise = new Noise(rng.fork('noise'));
   const lang = new Language(rng.fork('names'));
-  const builtArea = S.pop / DENSITY[tl];
+  const density = builtDensity(tl, S.pop), builtArea = S.pop / density;
   const Rfull = clamp(Math.sqrt(builtArea / Math.PI), 70, 24000);
   const R = Math.min(Rfull, 1500);
   // the frame must also hold the big sites the town needs (a container port, a landing field, a runway) beside the built area
@@ -61,7 +61,7 @@ export function generatePlan(S, ctx) {
   const cx = width / 2, cy = height / 2;
   const cropped = Rfull > R * 1.02;
   const plan = {
-    width, height, cs: side, tl, R, Rfull, cropped, popShown: cropped ? Math.round(Math.PI * R * R * DENSITY[tl]) : S.pop,
+    width, height, cs: side, tl, R, Rfull, cropped, popShown: cropped ? Math.round(Math.PI * R * R * density) : S.pop,
     seed: S.seed, schematic: S.form !== 'terrain', founded: S.founded, year: S.year,
   };
   if (plan.schematic) return schematic(plan, S, rng);
@@ -72,7 +72,7 @@ export function generatePlan(S, ctx) {
 
   /* ---------- 1. ground ---------- */
   const elev = new Float32Array(N), water = new Uint8Array(N), marsh = new Uint8Array(N);
-  const ground = inventedGround(rng);
+  const ground = inventedGround(rng, S.site);
   const relief = ground.relief;
   const coastDir = S.site === 'Coastal' || S.site === 'Island' ? [rng.pick([-1, 1]), 0] : null;
   const riverDir = S.site === 'River' || S.site === 'Valley' ? [Math.cos(rng.next() * Math.PI), Math.sin(rng.next() * Math.PI)] : null;
@@ -81,7 +81,7 @@ export function generatePlan(S, ctx) {
   if (W && town) plan.datum = groundFromSurface(W, town, { elev, water, marsh, grid });
   else for (let i = 0; i < N; i++) {
       const px = grid.x[i] - cx, py = grid.y[i] - cy;
-      const n1 = noise.fbm(px / (width * 0.35) + 3, py / (width * 0.35), 1.7, 3), n2 = noise.fbm(px / (R * 0.5) + 9, py / (R * 0.5), 5.1, 3);
+      const n1 = noise.fbm(px / (width * 0.35) + 3, py / (width * 0.35), 1.7, 3), n2 = noise.fbm(px / Math.max(R * 0.5, 160) + 9, py / Math.max(R * 0.5, 160), 5.1, 3);
       const central = 1 - smoothstep(0, R * 1.2, Math.hypot(px, py)) * 0.5;
       let z = ground.elev + ground.sx * px + ground.sy * py + (n1 * relief * 0.9 + n2 * relief * 0.22 * central);
       if (coastDir) {
@@ -500,6 +500,18 @@ export function generatePlan(S, ctx) {
     blockId.fill(-1);
     blocks = labelBlocks(grid, buildable, blockId);
   }
+  // a side street stops at the water's edge
+  const drowned = (p) => water[grid.near(p[0], p[1])] > 0;
+  for (const st of streets) {
+    if (st.main || st.rail || st.pts.length < 2 || !(drowned(st.pts[0]) || drowned(st.pts.at(-1)))) continue;
+    const pts = st.pts.slice();
+    for (let end = 0; end < 2; end++, pts.reverse()) {
+      while (pts.length > 2 && drowned(pts[0]) && drowned(pts[1])) pts.shift();
+      const [from, to] = [pts[0], pts[1]];
+      for (let t = 0.05; drowned(pts[0]) && t < 1; t += 0.05) pts[0] = [lerp(from[0], to[0], t), lerp(from[1], to[1], t)];
+    }
+    st.pts = pts;
+  }
   plan.street = street; plan.blockId = blockId;
   for (const st of rails) st.built = Math.min(st.built, S.year);
   for (const st of streets) if (!st.name) st.name = `${lang.name()} ${rng.pick(STREET_WORDS)}`;
@@ -510,7 +522,9 @@ export function generatePlan(S, ctx) {
   const districts = S.districts;
   const seeds = placeDistrictSeeds(districts, plan, blocks, water, elev, rng, grid);
   const coreBlocks = blocks.slice().sort((a, b) => Math.hypot(a.cx - plan.core.x, a.cy - plan.core.y) - Math.hypot(b.cx - plan.core.x, b.cy - plan.core.y));
-  const marketBlock = coreBlocks.find((b) => b.area > sp0 * sp0 * (graph ? 0.08 : 0.5) && b.area < sp0 * sp0 * (graph ? 1.8 : 1e9)) ?? coreBlocks[0];
+  // the square is a modest central block: the first near the middle that is neither a sliver nor a field
+  const squareUpTo = (most) => coreBlocks.find((b) => b.area > sp0 * sp0 * (graph ? 0.08 : 0.5) && b.area < sp0 * sp0 * most);
+  const marketBlock = (graph ? squareUpTo(0.6) ?? squareUpTo(1.8) : squareUpTo(1e9)) ?? coreBlocks[0];
   for (const b of blocks) {
     const d = Math.hypot(b.cx - plan.core.x, b.cy - plan.core.y);
     let best = 0, bd = Infinity;
@@ -535,42 +549,30 @@ export function generatePlan(S, ctx) {
   plan.blocks = blocks;
   plan.districtSeeds = seeds.map((sd) => ({ x: sd.x, y: sd.y, district: sd.district }));
 
-  /* ---------- 4. disasters, lots and buildings ---------- */
+  /* ---------- 4. disasters, plots and buildings ---------- */
   plan.scars = applyScars(plan, S, blocks, rng);
   // the sites' own buildings go in first, so everything else is placed around them
   const occ = new Occupancy();
   for (const s of sites) occ.add(s.buildings.flatMap((b) => b.parts));
-  let index = null, placedOnGraph = false;
-  if (graph) {
-    index = new StreetIndex(graph);
-    const placed = lotsAndBuildings(plan, S, { blocks, streets, index, rng, tl, materials: MATERIALS[clamp(tl + 1, 0, 5)], water: (x, y) => isWater(x, y), sites, occ });
-    plan.buildings = placed.buildings; plan.lots = placed.lots;
-    plan.graphStats = { nodes: graph.nodes.length, edges: graph.edges.length, junctions: graph.junctions, faces: graph.faces.length };
-    placedOnGraph = placed.buildings.length > 0;
-  }
-  // a hamlet's few street faces may have no room for a single lot: its houses then stand along the streets on the raster
-  if (!placedOnGraph) {
-    if (graph) { index = null; plan.method = 'raster'; }
-    plan.buildings = tidyRaster(placeBuildings(plan, S, blocks, districts, { street, blockId, water, grid, tl, rng }), { street, water, sites, occ, grid, blockId });
-    plan.lots = cutLots(plan, S, rng);
-  }
+  const index = StreetIndex.fromStreets(streets); // plots keep clear of the streets as they are drawn
+  if (graph) plan.graphStats = { nodes: graph.nodes.length, edges: graph.edges.length, junctions: graph.junctions, faces: graph.faces.length };
+  const built = buildTown(plan, S, { blocks, streets, index, rng, tl, ctx, lang, slope, buildableSlope, sites, occ, blockId, graph: !!graph });
+  plan.buildings = built.buildings; plan.lots = built.lots; plan.places = built.places;
   // each site's buildings join the town's, tagged with their site and the district they stand beside
   for (const s of sites) {
     for (const b of s.buildings) {
       let best = -1, bd = Infinity;
       blocks.forEach((blk, i) => { const d = Math.hypot(blk.cx - b.x, blk.cy - b.y); if (d < bd) { bd = d; best = i; } });
-      plan.buildings.push({ ...b, area: b.parts.reduce((a, p) => a + p.w * p.h * (p.round ? Math.PI / 4 : 1), 0), district: blocks[best]?.district ?? 0, siteId: s.id, street: -1, number: 0 });
+      const area = footprintArea(b.parts);
+      plan.buildings.push({ households: 0, residents: 0, ...b, area, floor: area * b.storeys, district: blocks[best]?.district ?? 0, siteId: s.id, street: -1, number: 0 });
     }
   }
 
   /* ---------- 5. walls, gates, fields ---------- */
   plan.wall = S.facilities?.some((f) => f.key === 'walls') ? buildWall(plan, blocks, mains, { cs, tl, S }) : null;
   plan.parcels = tl <= 3 && S.industries?.some((i) => /farm|Grain|Herd|food/i.test(i)) ? buildParcels(plan, { grid, rng, water, street, blockId, tl }) : null;
-  plan.places = placeFacilities(plan, S, rng);
-  houseThePeople(plan, S);
-  assignResidents(plan);
   plan.works = buildWorks(plan, S);
-  plan.validation = validatePlan(plan, { index, street });
+  plan.validation = validatePlan(plan, { index });
   plan.stats = { blocks: blocks.length, buildings: plan.buildings.length, streets: streets.length, builtRadiusM: Math.round(R), sites: sites.length };
   return plan;
 }
@@ -578,8 +580,9 @@ export function generatePlan(S, ctx) {
 /* ---------- ground ---------- */
 
 /** Invented ground for a settlement that has no simulated planet under it. */
-function inventedGround(rng) {
-  return { elev: 40 + rng.next() * 60, sx: (rng.next() - 0.5) * 0.04, sy: (rng.next() - 0.5) * 0.04, relief: 40 + rng.next() * 60, biome: 7 };
+function inventedGround(rng, site) {
+  const rough = { Plain: 6, Marsh: 2, River: 10, Coastal: 12, Plateau: 12, Desert: 14, Ice: 14, Forest: 18, Island: 22, Valley: 40, Hill: 45, Crater: 50, Mountain: 110 }[site] ?? 15;
+  return { elev: 40 + rng.next() * 60, sx: (rng.next() - 0.5) * 0.04, sy: (rng.next() - 0.5) * 0.04, relief: rough * (0.7 + rng.next() * 0.6), biome: 7 };
 }
 
 /**
@@ -779,56 +782,6 @@ export function popAt(S, year) {
   return c.at(-1)[1];
 }
 
-/* ---------- buildings ---------- */
-
-function placeBuildings(plan, S, blocks, districts, { street, blockId, water, grid, tl, rng }) {
-  const out = [];
-  // distance to the nearest street, with the direction toward it, by breadth-first search from the street hexes
-  const { dist, from } = grid.distanceField((i) => street[i] > 0, 40), cs = grid.cs;
-  const material = MATERIALS[clamp(tl + 1, 0, 5)];
-  const depthM = [9, 11, 12, 16, 20][tl];
-  const frontCells = Math.max(1, Math.ceil(depthM / grid.d) + 1);
-  // estimate the building count to scale footprints on very large towns
-  const estimate = plan.popShown / [5, 5, 6, 5, 4][tl];
-  const cap = 22000, fScale = Math.max(1, Math.sqrt(estimate / cap));
-  const occ = new Map(), cell = 3 * cs;
-  const taken = (x, y, r) => {
-    const ox = Math.floor(x / cell), oy = Math.floor(y / cell);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const b of occ.get(`${ox + dx},${oy + dy}`) ?? []) if (Math.hypot(b.x - x, b.y - y) < b.r + r) return true;
-    return false;
-  };
-  const mark = (x, y, r) => { const k = `${Math.floor(x / cell)},${Math.floor(y / cell)}`; (occ.get(k) ?? occ.set(k, []).get(k)).push({ x, y, r }); };
-  for (const b of blocks) {
-    if (b.open || b.ruined) continue;
-    const cells = [], [x0, y0, x1, y1] = b.bbox;
-    grid.box(x0, y0, x1, y1, (i) => { if (blockId[i] === b.id && dist[i] >= 0 && dist[i] <= frontCells) cells.push(i); });
-    const use0 = b.use;
-    for (const i of rng.shuffle(cells)) {
-      const px = grid.x[i] + (rng.next() - 0.5) * cs, py = grid.y[i] + (rng.next() - 0.5) * cs;
-      if (!rng.chance(b.density * 0.95 * clamp(1.3 - (dist[i] / (frontCells + 1)) * 0.5, 0.5, 1))) continue;
-      const sx = grid.x[from[i]], sy = grid.y[from[i]];
-      const faceAngle = Math.atan2(py - sy, px - sx) + Math.PI / 2;
-      let use = use0 === 'Mixed' ? rng.pick(['Residential', 'Residential', 'Commercial', 'Residential', 'Workshop']) : use0;
-      if (use === 'Commercial' && dist[i] > 2) use = 'Residential';
-      if (use === 'Civic') use = rng.chance(0.3) ? 'Civic' : 'Residential';
-      const big = ['Industrial', 'Military', 'Utility', 'Transport'].includes(use) ? 2.2 : ['Commercial', 'Civic', 'Religious'].includes(use) ? 1.5 : 1;
-      const fw = (5.5 + rng.next() * 5 + b.wealth * 5) * big * fScale, fd = (6 + rng.next() * 6 + b.wealth * 4) * (big > 1 ? 1.4 : 1) * fScale;
-      const r = Math.max(fw, fd) * 0.62;
-      if (taken(px, py, r) || px < r || py < r || px > plan.width - r || py > plan.height - r) continue;
-      if (water[grid.near(px, py)]) continue;
-      mark(px, py, r);
-      const centrality = 1 - Math.min(1, Math.hypot(px - plan.core.x, py - plan.core.y) / plan.R);
-      const storeys = clamp(Math.round(1 + b.wealth * (tl >= 3 ? 3 : 1.2) + centrality * (tl >= 2 ? 2.2 : 0.6) + (tl >= 4 ? 1 : 0) + rng.next() - 0.4), 1, tl >= 4 ? 14 : tl >= 3 ? 8 : tl >= 2 ? 4 : 3);
-      out.push({
-        x: px, y: py, w: fw, h: fd, a: faceAngle, block: b.id, use, storeys, built: Math.min(S.year, Math.round(b.built + rng.next() * 18)),
-        mat: b.scar?.kind === 'fire' && tl >= 1 ? (tl >= 3 ? 'concrete' : 'stone') : material[Math.min(material.length - 1, Math.floor(rng.next() * (b.wealth * 0.8 + 0.3) * material.length))], district: b.district,
-      });
-    }
-  }
-  void districts;
-  return out;
-}
-
 /**
  * Streets steeper than a cart can climb become stepped lanes (drawn with the stairs symbol): the grade a cart holds is about 1 in 7
  * at TL0 falling to 1 in 12 at TL3–4. Marks `stepped` on a street and the fraction of it that is stepped.
@@ -895,119 +848,6 @@ function applyScars(plan, S, blocks, rng) {
   return scars;
 }
 
-/**
- * Lots: each block is cut again and again across its longer side into plots the size the tech level, wealth and density call for;
- * buildings are then assigned to the lot they stand on. Returns oriented rectangles in metres.
- */
-function cutLots(plan, S, rng) {
-  const { blocks, blockId, grid, tl } = plan, cs = grid.cs, lots = [];
-  const base = [160, 210, 260, 340, 420][clamp(tl, 0, 4)];
-  const byBlock = new Map(blocks.map((b) => [b.id, []]));
-  for (const bd of plan.buildings) byBlock.get(bd.block)?.push(bd);
-  for (const b of blocks) {
-    if (b.open) continue;
-    const target = Math.max(base * (0.7 + 0.8 * b.wealth) * (1.25 - 0.4 * b.density), b.area / 260);
-    const c = Math.cos(b.angle), s = Math.sin(b.angle);
-    // the block's extent in its own principal frame
-    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
-    const [x0, y0, x1, y1] = b.bbox;
-    grid.box(x0, y0, x1, y1, (i) => {
-      if (blockId[i] !== b.id) return;
-      const px = grid.x[i] - b.cx, py = grid.y[i] - b.cy, u = px * c + py * s, v = -px * s + py * c;
-      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
-    });
-    if (!Number.isFinite(u0)) continue;
-    u0 -= cs / 2; u1 += cs / 2; v0 -= cs / 2; v1 += cs / 2; // cells are points here: pad to their full extent
-    const stack = [[u0, u1, v0, v1]], mine = [];
-    while (stack.length && mine.length < 400) {
-      const [a0, a1, b0, b1] = stack.pop(), w = a1 - a0, h = b1 - b0;
-      if (w * h > target * 1.6 && Math.max(w, h) > 8) { // cut across the longer side, a little off centre
-        const t = 0.5 + (rng.next() - 0.5) * 0.2;
-        if (w >= h) { const m = a0 + w * t; stack.push([a0, m, b0, b1], [m, a1, b0, b1]); } else { const m = b0 + h * t; stack.push([a0, a1, b0, m], [a0, a1, m, b1]); }
-        continue;
-      }
-      const cu = (a0 + a1) / 2, cv = (b0 + b1) / 2, px = b.cx + cu * c - cv * s, py = b.cy + cu * s + cv * c;
-      const at = grid.at(px, py);
-      if (at < 0 || blockId[at] !== b.id) continue; // the piece lies in a street or beyond the block
-      mine.push({ block: b.id, x: px, y: py, w, h, a: b.angle, built: b.built, building: -1 });
-    }
-    for (const bd of byBlock.get(b.id)) {
-      const lot = mine.find((l) => { const dx = bd.x - l.x, dy = bd.y - l.y, lc = Math.cos(-l.a), ls = Math.sin(-l.a); return Math.abs(dx * lc - dy * ls) <= l.w / 2 && Math.abs(dx * ls + dy * lc) <= l.h / 2; })
-        ?? mine.reduce((best, l) => (!best || Math.hypot(bd.x - l.x, bd.y - l.y) < Math.hypot(bd.x - best.x, bd.y - best.y) ? l : best), null);
-      if (lot) { bd.lot = lots.length + mine.indexOf(lot); if (lot.building < 0) lot.building = 0; lot.built = Math.min(lot.built, bd.built); lot.use = bd.use; }
-    }
-    lots.push(...mine);
-  }
-  void S;
-  return lots;
-}
-
-/** The least share of a town's floor that is somewhere to live (ports, fields and stations apart), in a small place and a large. */
-const HOMES = { small: 0.8, large: 0.6, upTo: 2000 };
-
-/**
- * People are housed before anything else is built for them. Where the blocks' uses leave too little of the town to live in,
- * buildings are turned to homes until there is enough: first the shops, halls and shrines that stand among houses, at the
- * edge before the centre. A shop in a larger town keeps its trade with a home over it.
- */
-function houseThePeople(plan, S) {
-  const floor = (b) => (b.area ?? b.w * b.h) * b.storeys, home = (b) => b.use === 'Residential' || b.use === 'Mixed';
-  const own = plan.buildings.filter((b) => !b.site);
-  const all = own.reduce((a, b) => a + floor(b), 0), small = S.pop <= HOMES.upTo, want = all * (small ? HOMES.small : HOMES.large);
-  let homes = own.reduce((a, b) => a + (home(b) ? floor(b) : 0), 0);
-  if (homes >= want) return;
-  const from = (b) => Math.hypot(b.x - plan.core.x, b.y - plan.core.y);
-  const among = (b) => { const d = S.districts[b.district]; return d && (d.use === 'Residential' || d.use === 'Mixed') ? 0 : 1; };
-  const rank = { Commercial: 0, Workshop: 1, Civic: 2, Religious: 2, Military: 3, Utility: 4, Transport: 4, Warehouse: 4, Industrial: 4 };
-  const turn = own.filter((b) => !home(b)).sort((a, b) => (a.facility ? 1 : 0) - (b.facility ? 1 : 0) || (rank[a.use] ?? 4) - (rank[b.use] ?? 4) || among(a) - among(b) || from(b) - from(a));
-  const kept = new Set(); // one of each kind of public and trading building stays as it is while there are others to turn
-  const spare = turn.filter((b) => { if ((rank[b.use] ?? 4) >= 4 || kept.has(b.use)) return true; kept.add(b.use); return false; });
-  for (const b of [...spare, ...turn.filter((x) => !spare.includes(x))]) {
-    if (homes >= want) break;
-    // a facility keeps its work, with people living in it; so does a shop or workshop in a town of any size
-    b.use = b.facility || (!small && (b.use === 'Commercial' || b.use === 'Workshop')) ? 'Mixed' : 'Residential';
-    if (plan.lots?.[b.lot]) plan.lots[b.lot].use = b.use;
-    homes += floor(b);
-  }
-}
-
-/** The simulated population shared out by floor area, so the buildings house the people the world says live here. */
-function assignResidents(plan) {
-  const footprint = (bd) => bd.area ?? bd.w * bd.h;
-  let floor = 0;
-  for (const bd of plan.buildings) if (!bd.site && (bd.use === 'Residential' || bd.use === 'Mixed')) floor += footprint(bd) * bd.storeys;
-  const k = floor > 0 ? (plan.popShown * 0.94) / floor : 0;
-  for (const bd of plan.buildings) {
-    if (bd.site) bd.residents = 0; // port, field and station buildings are workplaces
-    else bd.residents = bd.use === 'Residential' || bd.use === 'Mixed' ? Math.max(1, Math.round(footprint(bd) * bd.storeys * k)) : Math.round(footprint(bd) * 0.02);
-  }
-}
-
-/**
- * Raster-fallback buildings are rotated rectangles placed on a cell grid; keep only those that sit legally: dry, off the street
- * cells, clear of transport precincts and of each other. A building that does not fit is shrunk, then dropped.
- */
-function tidyRaster(list, { street, water, sites, occ, grid, blockId }) {
-  const out = [], cellAt = (x, y) => grid.near(x, y);
-  for (const bd of list) {
-    const ny = Math.cos(bd.a), nx = -Math.sin(bd.a); // the building's own "inward" axis; nudging along it moves it off a street it crowds
-    let done = false;
-    for (const f of [1, 0.85, 0.7, 0.55]) {
-      for (const dv of [0, 1.5, -1.5, 3, -3, 5, -5, 8, -8]) {
-        const p = { x: bd.x + nx * dv, y: bd.y + ny * dv, w: bd.w * f, h: bd.h * f, a: bd.a, round: false };
-        const pts = [...corners(p), [p.x, p.y]];
-        if (blockId[cellAt(p.x, p.y)] !== bd.block || pts.some(([x, y]) => water[cellAt(x, y)] || street[cellAt(x, y)])) continue;
-        if (sites.some((s) => obbOverlap(p, s.rect, 1.2)) || occ.collides([p], 0.4)) continue;
-        occ.add([p]);
-        out.push({ ...bd, x: p.x, y: p.y, w: p.w, h: p.h, parts: [p], shape: 'rectangle', area: p.w * p.h });
-        done = true; break;
-      }
-      if (done) break;
-    }
-  }
-  return out;
-}
-
 /* ---------- walls and fields ---------- */
 
 function buildWall(plan, blocks, mains, { cs, tl, S }) {
@@ -1056,36 +896,6 @@ function buildParcels(plan, { grid, rng, water, street, blockId, tl }) {
       parcel[i] = best;
   }
   return { parcel, seeds };
-}
-
-/** Name the facilities and put each in the building nearest where it belongs. */
-function placeFacilities(plan, S, rng) {
-  const places = [], core = plan.core, used = new Set(), { grid, water } = plan;
-  const toWater = grid.distanceField((i) => water[i] > 0).dist;
-  const nearestWater = (b) => { const d = toWater[grid.near(b.x, b.y)]; return d < 0 ? 1e9 : d; };
-  const choose = (pred, scoreFn) => {
-    let best = null, bs = Infinity;
-    for (const b of plan.buildings) { if (b.site || used.has(b) || !pred(b)) continue; const s = scoreFn(b); if (s < bs) { bs = s; best = b; } }
-    return best;
-  };
-  const harbour = (plan.sites ?? []).find((s) => s.type === 'seaport' || s.type === 'riverport');
-  for (const f of S.facilities ?? []) {
-    let b;
-    if (f.key === 'market') { const blk = plan.blocks.find((x) => x.use === 'market'); places.push({ name: f.name, key: f.key, x: blk?.cx ?? core.x, y: blk?.cy ?? core.y, square: true }); continue; }
-    if (['docks', 'port'].includes(f.key) && harbour) { places.push({ name: f.name, key: f.key, x: harbour.center[0], y: harbour.center[1], site: harbour.id }); continue; }
-    if (['docks', 'port'].includes(f.key)) b = choose(() => true, nearestWater);
-    else if (['barracks', 'armoury', 'watch'].includes(f.key)) b = choose((x) => x.use === 'Military' || x.use === 'Residential', (x) => Math.hypot(x.x - core.x, x.y - core.y) * (x.use === 'Military' ? 0.4 : 1) + rng.next() * 80);
-    else if (['mine', 'refinery', 'factory', 'sawmill', 'fabber', 'scrapyard', 'shipyard', 'power'].includes(f.key)) b = choose((x) => x.use === 'Industrial', () => rng.next() * 100);
-    else if (['temple', 'admin', 'court', 'school', 'hospital', 'clinic', 'lab'].includes(f.key)) b = choose(() => true, (x) => Math.hypot(x.x - core.x, x.y - core.y) * (x.use === 'Civic' || x.use === 'Religious' ? 0.4 : 1) + rng.next() * 120);
-    else b = choose(() => true, () => rng.next() * 1000);
-    if (!b) continue;
-    used.add(b); b.facility = f.key; b.use = b.use === 'Residential' ? 'Civic' : b.use;
-    b.storeys = Math.max(b.storeys, 2); // a facility is a bigger building than a house, but never grows past its lot, so it stays clear of its neighbours
-    if (!b.parts) { b.w *= 1.3; b.h *= 1.2; }
-    places.push({ name: f.name, key: f.key, x: b.x, y: b.y, building: plan.buildings.indexOf(b) });
-  }
-  for (const s of plan.sites ?? []) if (!places.some((p) => p.site === s.id)) places.push({ name: s.name, key: s.type, x: s.center[0], y: s.center[1], site: s.id });
-  return places;
 }
 
 /** Orbital, tunnelled, platform and tower settlements have no ground to stand on: a schematic stands in. */
