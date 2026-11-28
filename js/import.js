@@ -20,6 +20,7 @@ WM.Import.parseCSV = function (text) {
   }
   if (f.length || row.length) { row.push(f); rows.push(row); }
   rows = rows.filter(function (r) { return r.some(function (x) { return x.trim() !== ''; }); });
+  if (!rows.length) return [];
   var head = rows.shift().map(function (h) { return h.trim(); });
   return rows.map(function (r) { var o = {}; head.forEach(function (h, k) { o[h] = (r[k] || '').trim(); }); return o; });
 };
@@ -39,6 +40,8 @@ WM.Import.num = function (s) {
   var m = /^([\d.]+)\s*([KkMmBb])?$/.exec(s); if (!m) return NaN;
   return parseFloat(m[1]) * ({ k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1);
 };
+// a sector hex as four digits ("0602"), or '' if it is not one. Spreadsheets drop leading zeros, so 1-3 digits are padded.
+WM.Import.hex = function (v) { var h = String(v === undefined || v === null ? '' : v).trim(); if (/^\d{1,4}$/.test(h)) h = ('0000' + h).slice(-4); return /^\d{4}$/.test(h) ? h : ''; };
 WM.Import.list = function (s) { return (s || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); };
 WM.Import.bool = function (s) { return /^true$/i.test(s || ''); };
 
@@ -84,7 +87,7 @@ WM.Import.worldFromRow = function (r) {
     atmoDens: r.worldAtmoDens, atmoComp: r.worldAtmoComp, atmo: r.worldAtmo, toxic: I.bool(r.worldAtmoToxic), invasive: I.bool(r.worldAtmoInvasive), corrosive: I.bool(r.worldAtmoCorrosive),
     bio: r.worldBio, moons: parseInt(r.worldMoonCount, 10) || 0, isMoon: I.bool(r.isMoon), sociPol: r.sociPolSystem, posture: r.worldPosture,
     tradeClass: r.tradeClass, tradeTags: I.list(r.tradeTags), living: r.worldLivingStandards, resources: r.worldResources, tradeFric: r.worldTradeFric,
-    maxCargo: r['maxCargo/m'], bp: r.worldBP, popLabel: r['worldPop(D)'], factions: factions, raw: r
+    maxCargo: r['maxCargo/m'], bp: r.worldBP, planetfall: I.num(r.worldPlanetfall), popLabel: r['worldPop(D)'], factions: factions, raw: r
   };
   var w = {
     name: name, seed: WM.hashSeed(name + (r.sectorHex || ''))[0].toString(36),
@@ -95,12 +98,62 @@ WM.Import.worldFromRow = function (r) {
   return w;
 };
 
-WM.Import.sectorFromCSV = function (text, sectorName) {
-  var rows = WM.Import.parseCSV(text), bySys = {}, order = [];
-  var rng = WM.RNG('import:' + sectorName);
+// spike lanes as in generated sectors: each system links to its two nearest neighbours within 3 hexes.
+// Each lane is [systemA, systemB, hexes]; the Perilous passage events are rolled from it.
+WM.Import.spikeLanes = function (systems) {
+  var lanes = [];
+  systems.forEach(function (a, ia) {
+    systems.map(function (b, ib) { return { ib: ib, d: WM.SWN.hexDist(a, b) }; }).filter(function (o) { return o.ib !== ia && o.d <= 3; }).sort(function (x, y) { return x.d - y.d; }).slice(0, 2)
+      .forEach(function (o) { if (!lanes.some(function (l) { return (l[0] === ia && l[1] === o.ib) || (l[0] === o.ib && l[1] === ia); })) lanes.push([ia, o.ib, o.d]); });
+  });
+  return lanes;
+};
+
+// check and repair a sector read from JSON before anything renders it. SWN fields must name a row of the
+// SWN tables (WM.SWN.find would otherwise fall back to the first row and quietly change the world); missing
+// lanes are rebuilt the way generated sectors build them, so Perilous passage still works.
+WM.Import.normalizeSector = function (sec) {
+  if (!sec || typeof sec !== 'object' || !Array.isArray(sec.systems)) throw new Error('not a sector file (no "systems" list)');
+  var T = WM.SWN, errs = [];
+  var keyIn = function (table, v) { return table.some(function (r) { return r.key === v; }); };
+  sec.name = String(sec.name || 'Imported Sector'); sec.seed = sec.seed !== undefined ? sec.seed : sec.name;
+  sec.cols = +sec.cols || 8; sec.rows = +sec.rows || 10;
+  sec.systems.forEach(function (s, si) {
+    if (!s || typeof s !== 'object') { errs.push('system ' + (si + 1) + ' is not an object'); return; }
+    var hex = String(s.hex !== undefined ? s.hex : ('0' + s.col).slice(-2) + ('0' + s.row).slice(-2));
+    if (!/^\d{4}$/.test(hex)) { errs.push('system ' + (si + 1) + ' has no valid hex (expected four digits like 0304)'); return; }
+    s.hex = hex; s.col = parseInt(hex.slice(0, 2), 10); s.row = parseInt(hex.slice(2, 4), 10);
+    s.name = String(s.name || 'System ' + hex); s.star = String(s.star || ''); s.other = Array.isArray(s.other) ? s.other.map(String) : [];
+    s.worlds = Array.isArray(s.worlds) ? s.worlds : [];
+    s.worlds.forEach(function (w, wi) {
+      var who = (w && w.name ? w.name : 'world ' + (wi + 1)) + ' (' + hex + ')';
+      if (!w || typeof w !== 'object') { errs.push(who + ' is not an object'); return; }
+      w.name = String(w.name || s.name);
+      if (typeof w.tech === 'string') w.tech = /TL/i.test(w.tech) ? WM.Import.tl(w.tech) : parseFloat(w.tech);
+      [['atmosphere', T.ATMOSPHERE], ['temperature', T.TEMPERATURE], ['biosphere', T.BIOSPHERE], ['population', T.POPULATION], ['tech', T.TECH]].forEach(function (f) {
+        if (!keyIn(f[1], w[f[0]])) errs.push(who + ': ' + f[0] + ' "' + w[f[0]] + '" is not on the SWN table (expected ' + f[1].map(function (r) { return r.key; }).join(', ') + ')');
+      });
+      w.tags = Array.isArray(w.tags) ? w.tags.map(String) : [];
+      if (w.seed === undefined) w.seed = WM.hashSeed(w.name + hex)[0].toString(36);
+      if (w.star === undefined) { w.star = s.star; w.lum = s.lum; }
+    });
+  });
+  if (errs.length) throw new Error(errs.slice(0, 5).join('; ') + (errs.length > 5 ? '; and ' + (errs.length - 5) + ' more' : ''));
+  var n = sec.systems.length;
+  sec.lanes = Array.isArray(sec.lanes) ? sec.lanes.filter(function (l) { return Array.isArray(l) && l[0] >= 0 && l[0] < n && l[1] >= 0 && l[1] < n && l[0] !== l[1] && +l[2] > 0; }) : WM.Import.spikeLanes(sec.systems);
+  sec.factions = Array.isArray(sec.factions) ? sec.factions : [];
+  return sec;
+};
+
+WM.Import.sectorFromCSV = function (text, sectorName) { return WM.Import.sectorFromRows(WM.Import.parseCSV(text), sectorName); };
+// rows: one object per world note, keyed by the Bases column names (a CSV export or the vault reader produce the same shape)
+WM.Import.sectorFromRows = function (rows, sectorName) {
+  var bySys = {}, order = [];
   rows.forEach(function (r) {
-    if (!r.sectorHex) return;
-    var w = WM.Import.worldFromRow(r), key = w.ext.system + '@' + r.sectorHex;
+    var hex = WM.Import.hex(r.sectorHex); if (!hex) return; // a world with no usable hex cannot be placed
+    var w = WM.Import.worldFromRow(r), key = w.ext.system + '@' + hex;
+    w.ext.hex = hex;
+    if (r._backlinks) w.ext.factions = r._backlinks; // the vault reader resolves backlinks itself
     if (!bySys[key]) { bySys[key] = []; order.push(key); }
     bySys[key].push(w);
   });
@@ -112,12 +165,7 @@ WM.Import.sectorFromCSV = function (text, sectorName) {
     ws.forEach(function (w) { w.star = star.n; w.lum = star.lum; w.tidalLock = !w.ext.isMoon && srng.chance(star.tidalChance * 0.5); });
     sector.systems.push({ col: c, row: rr, hex: hex, name: ws[0].ext.system, star: star.n, starCol: star.col, lum: star.lum, worlds: ws, other: [], subSector: ws[0].ext.subSector });
   });
-  // spike lanes as in generated sectors
-  sector.lanes = [];
-  sector.systems.forEach(function (a, ia) {
-    sector.systems.map(function (b, ib) { return { ib: ib, d: WM.SWN.hexDist(a, b) }; }).filter(function (o) { return o.ib !== ia && o.d <= 3; }).sort(function (x, y) { return x.d - y.d; }).slice(0, 2)
-      .forEach(function (o) { if (!sector.lanes.some(function (l) { return (l[0] === ia && l[1] === o.ib) || (l[0] === o.ib && l[1] === ia); })) sector.lanes.push([ia, o.ib, o.d]); });
-  });
+  sector.lanes = WM.Import.spikeLanes(sector.systems);
   // sector factions from backlinks (Factions/... paths); campaign starts kept as hooks
   var fmap = {};
   sector.systems.forEach(function (s) { s.worlds.forEach(function (w) { w.ext.factions.forEach(function (l) {

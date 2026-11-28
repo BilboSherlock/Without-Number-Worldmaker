@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worldmaker: sector to surface</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/app.css">
+</head>
+<body data-theme="slate">
+<div id="app">
+  <header class="topbar">
+    <div class="brand"><i></i>WORLD<b>MAKER</b></div>
+    <nav class="tabs" id="tabs" aria-label="Views"></nav>
+    <div class="crumbs" id="crumbs"></div>
+    <button class="chip" id="vaultChip" title="Obsidian vault"><span class="dot"></span><span id="vaultLabel">generated</span></button>
+    <button class="chip" id="paletteBtn" title="Command palette"><kbd>Ctrl</kbd><kbd>K</kbd> Commands</button>
+    <button class="iconbtn" id="crtBtn" title="Scanlines [C]" aria-label="Toggle scanlines">≡</button>
+    <button class="iconbtn" id="themeBtn" title="Theme [T]" aria-label="Cycle theme">◐</button>
+  </header>
+
+  <aside id="rail">
+    <div class="navsearch"><span>&gt;</span><input id="navSearch" type="search" placeholder="Search systems, worlds, tags…  [/]" autocomplete="off" spellcheck="false"></div>
+    <div id="navTree" class="tree" tabindex="0"></div>
+    <div class="rail-body" id="railBody"></div>
+    <div class="resizer" id="railResizer"></div>
+  </aside>
+
+  <main id="stage">
+    <section class="view" id="view-sector"></section>
+    <section class="view" id="view-world"></section>
+    <section class="view" id="view-settlement"></section>
+    <section class="view" id="view-markets"></section>
+    <section class="view doc" id="view-dossier"></section>
+    <section class="view doc" id="view-manual"></section>
+  </main>
+
+  <aside id="inspector">
+    <div class="resizer" id="inspResizer"></div>
+    <div id="inspBody"></div>
+  </aside>
+
+  <footer class="statusbar">
+    <span id="statusText">ready.</span>
+    <span class="spacer"></span>
+    <span class="keys"><span><kbd>K</kbd> commands</span><span><kbd>?</kbd> keys</span><span><kbd>/</kbd> search</span><span><kbd>1–6</kbd> views</span><span><kbd>S</kbd> simulate</span></span>
+  </footer>
+</div>
+<div id="toasts"></div>
+<div id="progressline" class="progressline" hidden><div></div><span class="label"></span></div>
+<div id="overlayHost"></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

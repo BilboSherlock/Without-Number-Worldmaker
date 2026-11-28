@@ -1,0 +1,18 @@
+{
+  "name": "worldmaker",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sector-to-surface worldbuilding for Stars Without Number and its sibling games.",
+  "scripts": {
+    "start": "python serve.py",
+    "check": "node tests/tools/check.mjs",
+    "find": "node tests/tools/check.mjs --find",
+    "test": "node tests/tools/test.mjs",
+    "test:changed": "node tests/tools/test.mjs --changed",
+    "golden": "node tests/tools/test.mjs --golden",
+    "sweep": "node tests/tools/sweep.mjs",
+    "doctor": "node tests/tools/doctor.mjs",
+    "draw": "node tests/tools/draw.mjs"
+  }
+}

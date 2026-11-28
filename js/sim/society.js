@@ -21,6 +21,9 @@ WM.Society.MIL_GOV = { 'Military junta': 1.8, 'Police state': 1.5, 'Hivemind': 1
   'Tribal confederacy': 0.8, 'City-state': 0.8, 'Anarchic commune': 0.6, 'Cybercommunist collective': 1.1 };
 WM.Society.STAB_GOV = { 'Police state': 0.15, 'Military junta': -0.05, 'Hivemind': 0.3, 'AI custodianship': 0.2, 'Monarchy': 0.05, 'Theocracy': 0.08,
   'Republic': 0.05, 'Anarchic commune': -0.15, 'Tribal confederacy': -0.05, 'Corporate oligarchy': 0, 'Technocracy': 0.05, 'Mandarinate': 0.1 };
+// Distant Lights outpost governments: a viceroy's rule is orderly while the patron backs it, a kleptocracy rots, a feudal one is brittle
+Object.assign(WM.Society.MIL_GOV, { 'Viceregency': 1.2, 'Bureaucracy': 0.9, 'Feudal': 1.4, 'Hereditary': 1.2, 'Kleptocracy': 1.3, 'Mayoralty': 0.8, 'Native rule': 1.0 });
+Object.assign(WM.Society.STAB_GOV, { 'Viceregency': 0.04, 'Bureaucracy': 0.04, 'Feudal': -0.06, 'Hereditary': 0.03, 'Kleptocracy': -0.1, 'Mayoralty': 0.02, 'Native rule': 0 });
 
 WM.Society.ORE = { copper: { k: 'ore', v: 3 }, gold: { k: 'rare', v: 40 }, iron: { k: 'ore', v: 1 }, nickel: { k: 'rare', v: 12 }, tin: { k: 'ore', v: 4 },
   diamond: { k: 'rare', v: 60 }, coal: { k: 'fuel', v: 0.6 }, oil: { k: 'fuel', v: 1.5 }, salt: { k: 'ore', v: 0.5 }, bauxite: { k: 'ore', v: 1.5 },
@@ -43,7 +46,7 @@ WM.Society.run = function (W, P, rng) {
     var warm = 0; for (m = 0; m < 12; m++) if (W.tempM[m][i] > 5) warm++;
     var grow = Math.max(0, warm - 2) / 10, moist = WM.clamp(W.precipAnn[i] / Math.max(250, W.pet[i] * 0.7), 0.1, 1.2);
     if (W.river[i] && TL >= 1) moist = Math.max(moist, 0.75); // irrigation
-    var slope = WM.Geology.slope(g, W.elev, i), slopeF = WM.clamp(1.2 - slope / 6, 0.15, 1);
+    var slope = WM.Geology.slopeAt(W, i), slopeF = WM.clamp(1.2 - slope / 6, 0.15, 1);
     agPot[i] = WM.clamp(W.fertility[i] * grow * moist * slopeF * bioF * (P.domes ? 0.1 : 1), 0, 1.4);
   }
   // groups: each living polity, or the whole world if nobody holds territory
@@ -53,6 +56,10 @@ WM.Society.run = function (W, P, rng) {
   var tradeClass = (P.ext && P.ext.tradeClass) || WM.Society.guessClass(W, P);
   var exportBias = 0.12 + (tradeClass === 'Agricultural' ? 0.7 : 0) + (tradeClass === 'Primitive' ? 0.1 : 0);
   var luArea = new Float32Array(N), areaBy = {}, addA = function (u, a) { areaBy[u] = (areaBy[u] || 0) + a; };
+  // km2 actually under each use, per cell: a cell is ~50-150 km across, so "this cell has cropland" says little about
+  // how much of it is fields. These feed the satellite map, which draws fields, pasture, plantations and towns at
+  // their real extent instead of tinting whole cells.
+  var cropA = new Float32Array(N), pastA = new Float32Array(N), forA = new Float32Array(N), urbA = new Float32Array(N);
   var food = { need: 0, field: 0, hydro: 0, fish: 0, livestock: 0 };
   var sumAg = 0, sumLive = 0, sumTimber = 0, sumFish = 0, sumHydro = 0;
   Object.keys(groups).forEach(function (key) {
@@ -64,7 +71,7 @@ WM.Society.run = function (W, P, rng) {
       var c = cells[n], cap = g.area[c] * 0.6 * YIELD * agPot[c];
       var take = Math.min(cap, goal - have), frac = take / Math.max(1, g.area[c] * YIELD * agPot[c]);
       if (frac > 0.04) landUse[c] = 1;
-      luArea[c] += take / Math.max(1, YIELD * agPot[c]); addA(1, take / Math.max(1, YIELD * agPot[c]));
+      luArea[c] += take / Math.max(1, YIELD * agPot[c]); addA(1, take / Math.max(1, YIELD * agPot[c])); cropA[c] += take / Math.max(1, YIELD * agPot[c]);
       have += take; cellValue[c] += take * 0.5; // kCr: 500 Cr/t grain-equivalent
     }
     sumAg += have;
@@ -88,12 +95,12 @@ WM.Society.run = function (W, P, rng) {
   cand.forEach(function (c) {
     var b = W.biome[c], use = 0;
     if (!land(c)) { if (W.ice[c] !== 1 && W.elev[c] > -400 && bioF > 0.2) use = 6; }
-    else if ([9, 13, 5, 10, 11].indexOf(b) >= 0 && bioF > 0.2) use = 2;
-    else if ([6, 7, 8, 14, 15, 18].indexOf(b) >= 0 && bioF > 0.2) use = 3;
+    else if (WM.BIOME_GROUP.grazing[b] && bioF > 0.2) use = 2;
+    else if (WM.BIOME_GROUP.forestry[b] && bioF > 0.2) use = 3;
     if (!use || budget[use] <= 0) return;
     var take = Math.min(budget[use], g.area[c] * (use === 6 ? 0.5 : 0.6)); budget[use] -= take;
     if (take / g.area[c] > 0.12) landUse[c] = use;
-    luArea[c] += take; addA(use, take);
+    luArea[c] += take; addA(use, take); if (use === 2) pastA[c] += take; else if (use === 3) forA[c] += take;
     if (use === 6) { var fsh = W.npp[c] * take * 0.0006 * (0.4 + tlF); sumFish += fsh; cellValue[c] += fsh * 0.8; }
     else if (use === 2) { var lv = W.npp[c] * take * 0.00025 * (0.5 + tlF) * bioF; sumLive += lv; cellValue[c] += lv * 2; }
     else { var tb = W.npp[c] * take * 0.0004 * (0.4 + tlF); sumTimber += tb; cellValue[c] += tb * 0.3; }
@@ -104,7 +111,7 @@ WM.Society.run = function (W, P, rng) {
   var maxMines = Math.ceil(2 + 2 * Math.sqrt((W.totalPop || 0) / 1e6));
   (W.deposits || []).slice().sort(function (d1, d2) { return d2.size - d1.size; }).forEach(function (d) {
     if (mined.length >= maxMines) return;
-    var worked = owner[d.cell] >= 0 || W.cities.some(function (c) { return WM.Civ.gc(g, c.cell, d.cell) < 350; });
+    var worked = owner[d.cell] >= 0 || W.cities.some(function (c) { return g.gc(c.cell, d.cell) < 350; });
     if (!worked || TL < 1) return;
     var R = WM.Society.ORE[d.type] || { k: 'ore', v: 1 }, out = d.size * 8000 * (0.3 + tlF) * (P.resourceMul || 1); // t/yr
     if (R.k === 'rare') out *= 0.15;
@@ -117,9 +124,9 @@ WM.Society.run = function (W, P, rng) {
   var urbanPop = 0, indPop = 0;
   W.cities.forEach(function (c) {
     urbanPop += c.pop; landUse[c.cell] = sumHydro > 0 && c === W.cities[0] ? 7 : 5;
-    var ua = c.pop * [0.0012, 0.0009, 0.0006, 0.0004, 0.0003, 0.00025][TL]; luArea[c.cell] += ua; addA(5, ua);
+    var ua = c.pop * [0.0012, 0.0009, 0.0006, 0.0004, 0.0003, 0.00025][TL]; luArea[c.cell] += ua; addA(5, ua); urbA[c.cell] += ua;
     var ind = c.pop * tlF; indPop += ind; cellValue[c.cell] += ind * 0.02 * 1000;
-    if (c.pop > 2e5 && TL >= 2) { for (k = 0; k < 8; k++) { var j2 = g.nbr[c.cell * 8 + k]; if (j2 >= 0 && land(j2) && !landUse[j2] && W.cities.indexOf(c) < 4) { landUse[j2] = 8; luArea[j2] += c.pop * 0.00008; addA(8, c.pop * 0.00008); } } }
+    if (c.pop > 2e5 && TL >= 2) { for (k = 0; k < 8; k++) { var j2 = g.nbr[c.cell * 8 + k]; if (j2 >= 0 && land(j2) && !landUse[j2] && W.cities.indexOf(c) < 4) { landUse[j2] = 8; luArea[j2] += c.pop * 0.00008; addA(8, c.pop * 0.00008); urbA[j2] += c.pop * 0.00008; } } }
   });
   var total = W.totalPop || 0;
   // output by trade type, tons per month (exportable surplus is what is left after domestic demand)
@@ -188,7 +195,7 @@ WM.Society.run = function (W, P, rng) {
     var homog = tot2 > 0 ? main / tot2 : 1;
     var wars = (W.wars || []).filter(function (w) { return (w.a === p.id || w.b === p.id) && present - w.year < 150; }).length;
     var grp = groups[p.id];
-    p.stability = WM.clamp(0.55 + (WM.Society.STAB_GOV[p.gov] || 0) + 0.25 * (homog - 0.6) - 0.08 * wars + 0.1 * Math.min(1, (grp ? grp.foodFrac : 1) - 0.9) + (p.rebelOf !== undefined || alive.some(function (q) { return q.rebelOf === p.id; }) ? -0.3 : 0) + rng.range(-0.08, 0.08), 0.05, 0.98);
+    p.stability = WM.clamp(0.55 + (WM.Society.STAB_GOV[p.gov] || 0) + 0.25 * (homog - 0.6) - 0.08 * wars + 0.1 * Math.min(1, (grp ? grp.foodFrac : 1) - 0.9) + (p.rebelOf !== undefined || alive.some(function (q) { return q.rebelOf === p.id; }) ? -0.3 : 0) + (p.courtStab || 0) + rng.range(-0.08, 0.08), 0.05, 0.98);
     p.homogeneity = homog;
     p.foodSecurity = grp ? Math.min(1.5, grp.foodFrac) : 1;
   });
@@ -212,6 +219,10 @@ WM.Society.run = function (W, P, rng) {
   // religions
   W.religions = WM.Society.religions(W, P, rng, alive);
   W.landUse = landUse; W.cellValue = cellValue; W.mines = mined;
+  // share of each cell under crops, pasture, managed forest and built-up land (0-255)
+  var luMix = new Uint8Array(N * 4), fr = function (a, ar) { return Math.round(WM.clamp(a / ar, 0, 1) * 255); };
+  for (i = 0; i < N; i++) { var ar = g.area[i]; if (!(cropA[i] || pastA[i] || forA[i] || urbA[i])) continue; luMix[i * 4] = fr(cropA[i], ar); luMix[i * 4 + 1] = fr(pastA[i], ar); luMix[i * 4 + 2] = fr(forA[i], ar); luMix[i * 4 + 3] = fr(urbA[i], ar); }
+  W.luMix = luMix;
   var gdp = alive.reduce(function (a, p) { return a + (p.gdp || 0); }, 0) || total * gdpPC;
   W.economy = {
     tradeClass: tradeClass, output: out, demand: dem, food: food, gdp: gdp, gdpPerCap: total > 0 ? gdp / total : 0,

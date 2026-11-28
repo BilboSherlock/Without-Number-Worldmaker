@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+node_modules/
+*.log
+.claude/settings.local.json
+.claude/worktrees/
+# shortcuts to your own rulebooks
+sources/
+# where your own vault is
+vault.local

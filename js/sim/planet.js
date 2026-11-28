@@ -9,7 +9,7 @@ WM.Planet.defaults = function () {
     tilt: 23.4, dayLength: 24, eccentricity: 0.017, baseTemp: 0, pressure: 1, breathable: true,
     hasOceans: true, landWater: 1, precipMul: 1, erosionIters: 10, erosionStrength: 1, coupled: true,
     biosphere: 'miscible', population: 'millions', tech: 4, year: 3200, screamYear: 2600, tidalLock: false,
-    atmosphere: 'breathable', temperature: 'temperate', tags: [], riverThreshold: 1, perilous: true
+    atmosphere: 'breathable', temperature: 'temperate', tags: [], wwnTags: [], historyYears: 300, riverThreshold: 1, perilous: true
   };
 };
 
@@ -22,8 +22,22 @@ WM.Planet.paramsFromWorld = function (w) {
   P.tilt = WM.clamp(Math.abs(rng.normal() * 12 + 22), 0, 60); P.dayLength = WM.clamp(10 + Math.abs(rng.normal()) * 18, 8, 80);
   P.radius = Math.round(4200 + rng() * 4000);
   if (w.ext) { P.ext = w.ext; WM.Import.initialPhysical(P, w); }
+  P.historyYears = WM.Planet.planetfallYears(P, w);
   WM.Planet.applyWorldRules(P);
   return P;
+};
+
+// Years since planetfall: every world in the sector was settled from outside, by one landing that founded the first
+// colony and surveyed for the rest. The sector was opened about three centuries ago, but not every world at once: a
+// planetfall year from the world's note (worldPlanetfall, or worldColonised) is used where given; otherwise the date
+// follows from the world, so small outposts and hostile worlds tend to be the latecomers (a separate stream of the
+// world's seed, so nothing else about the world changes with it)
+WM.Planet.planetfallYears = function (P, w) {
+  var now = P.year || 3200, pf = w && w.ext && w.ext.planetfall;
+  if (pf > 0 && pf < now) return WM.clamp(Math.round(now - pf), 30, 800);
+  var r = WM.RNG('planetfall:' + P.seed), pop = P.population, base = pop === 'outpost' || pop === 'failed' ? 170 : pop === 'small' ? 250 : 300;
+  var harsh = (P.atmosphere && P.atmosphere !== 'breathable' ? 25 : 0) + (P.temperature === 'burning' || P.temperature === 'frozen' ? 20 : 0);
+  return WM.clamp(Math.round((base - harsh + 30 * r.normal()) / 5) * 5, 60, 420);
 };
 
 // Derived settings that follow from SWN choices; called again whenever the user edits the form
@@ -38,11 +52,7 @@ WM.Planet.applyWorldRules = function (P) {
   P.needWater = !P.hasOceans || P.temperature === 'frozen';
   P.domes = !P.breathable;
   P.precipMul = 1;
-  var fx = {};
-  (P.tags || []).forEach(function (t) {
-    var tag = WM.SWN.tagByName(t); if (!tag) return;
-    for (var k in tag.fx) fx[k] = tag.fx[k];
-  });
+  var fx = WM.Tags.mergeFx(P.tags); WM.Tags.compile(P);
   if (fx.landFrac !== undefined && !P.ext) P.landFracTag = fx.landFrac;
   P.fx = fx;
   P.freakGeology = !!fx.freakGeology; P.freakWeather = !!fx.freakWeather; P.heavyMining = !!fx.heavyMining; P.goldRush = !!fx.goldRush;
@@ -75,6 +85,15 @@ WM.Planet.generate = async function (P, progress) {
   if (!P.hasOceans) landFrac = 0.62; // datum only; basins stay dry
   var SP = Object.assign({}, P, { landFrac: landFrac, plates: P.platesEff || P.plates, tilt: P.tiltEff !== undefined ? P.tiltEff : P.tilt });
   W.sim = SP;
+  // Stages after the terrain are isolated: if one throws, the world still completes with that stage empty, the failure is
+  // recorded in W.errors, and the validator reports it. The terrain stages are not wrapped: without them there is no world.
+  var safe = function (label, fn, fallback) {
+    try { return fn(); } catch (e) {
+      (W.errors = W.errors || []).push({ stage: label, message: e.message, where: String(e.stack || '').split('\n').slice(1, 3).join(' | ') });
+      if (typeof console !== 'undefined') console.warn('worldmaker: stage "' + label + '" failed: ' + e.message);
+      if (fallback) { try { fallback(); } catch (ignored) { /* the fallback is best effort; the stage error is already recorded */ } }
+    }
+  };
   var stamp = function (k) { var t = performance.now(); W.timings[k] = Math.round(t - (stamp.last || t0)); stamp.last = t; };
 
   progress('Plate tectonics', 0.02); await WM.yieldFrame();
@@ -102,21 +121,32 @@ WM.Planet.generate = async function (P, progress) {
   progress('Climate classification & biomes', 0.78); await WM.yieldFrame();
   WM.Biomes.run(W, SP); stamp('biomes');
   WM.Planet.hazardMasks(W, SP, noise);
-  if (WM.Hazards) { progress('Natural hazards', 0.82); WM.Hazards.run(W, SP); stamp('hazards'); }
+  if (WM.Hazards) { progress('Natural hazards', 0.82); safe('hazards', function () { WM.Hazards.run(W, SP); }); stamp('hazards'); }
+  if (WM.WWN) safe('wwn sites', function () { WM.WWN.placeSites(W, SP, WM.RNG(P.seed + ':wwn')); }); // Worlds Without Number wilderness and ruin sites reshape habitability and travel before history runs
   progress('History: colonisation, polities, the Scream', 0.84); await WM.yieldFrame();
-  WM.Civ.run(W, SP, WM.RNG(P.seed + ':history'));
-  if (WM.Hazards) WM.Hazards.history(W, SP, WM.RNG(P.seed + ':disasters'));
+  safe('history', function () { WM.Civ.run(W, SP, WM.RNG(P.seed + ':history')); }, function () { WM.Planet.emptyCiv(W, SP); });
+  if (WM.Hazards) safe('disasters', function () { WM.Hazards.history(W, SP, WM.RNG(P.seed + ':disasters')); });
   stamp('history');
   progress('Naming geography', 0.95); await WM.yieldFrame();
-  WM.Planet.features(W, SP, WM.RNG(P.seed + ':names'));
-  W.sites = WM.Perilous.sites(W, SP, WM.RNG(P.seed + ':perilous'), 10);
-  W.perilous = WM.Perilous.worldNotes(W, SP, WM.RNG(P.seed + ':pv'), W.sites);
-  WM.Planet.stats(W, SP);
+  safe('names', function () { WM.Planet.features(W, SP, WM.RNG(P.seed + ':names')); }, function () { W.features = W.features || []; });
+  safe('perilous', function () { W.sites = WM.Perilous.sites(W, SP, WM.RNG(P.seed + ':perilous'), 10); W.perilous = WM.Perilous.worldNotes(W, SP, WM.RNG(P.seed + ':pv'), W.sites); }, function () { W.sites = W.sites || []; W.perilous = W.perilous || { impression: '', questions: [] }; });
+  safe('tags', function () { WM.Tags.place(W, SP, WM.RNG(P.seed + ':tags')); }, function () { W.landmarks = W.landmarks || []; }); // tag landmarks, city roles, contact rules and Great Works, before routes are built
+  safe('stats', function () { WM.Planet.stats(W, SP); });
   stamp('features');
-  if (WM.Transport) { progress('Transport: roads, sea lanes, ports, air links', 0.97); await WM.yieldFrame(); WM.Transport.run(W, SP, WM.RNG(P.seed + ':transport')); WM.Planet.couple(W, SP); stamp('transport'); }
+  if (WM.Transport) { progress('Transport: roads, sea lanes, ports, air links', 0.97); await WM.yieldFrame(); safe('transport', function () { WM.Transport.run(W, SP, WM.RNG(P.seed + ':transport')); WM.Planet.couple(W, SP); }); stamp('transport'); }
+  if (WM.Validate) safe('validate', function () { WM.Validate.world(W, SP); });
   W.timings.total = Math.round(performance.now() - t0);
   progress('Done', 1);
   return W;
+};
+
+// an empty civilisation, used if the history stage fails: the world is still a valid, unpopulated map
+WM.Planet.emptyCiv = function (W, P) {
+  var N = W.grid.N;
+  W.pop = new Float32Array(N); W.culture = new Int16Array(N).fill(-1); W.owner = new Int16Array(N).fill(-1);
+  W.cities = []; W.polities = []; W.cultures = []; W.ruins = []; W.history = []; W.founded = P.year || 3200; W.factions = []; W.wars = []; W.totalPop = 0;
+  W.habitability = W.habitability || new Float32Array(N); W.roads = [];
+  if (!W.sites) W.sites = [];
 };
 
 // feedback once the route network exists: cities take on the roles their position in it gives them, and the
@@ -149,7 +179,7 @@ WM.Planet.hazardMasks = function (W, P, noise) {
     W.badMask = new Uint8Array(N);
     for (i = 0; i < N; i++) if (W.elev[i] > 0 && noise.fbm(g.x[i] * 2.5 + 90, g.y[i] * 2.5, g.z[i] * 2.5, 4) > -0.05) {
       W.badMask[i] = 1;
-      if (W.biome[i] >= 5 && W.biome[i] <= 18) { W.biome[i] = W.biome[i] === 4 ? 4 : 21; W.npp[i] *= 0.1; }
+      if ((W.biome[i] >= 5 && W.biome[i] <= 18) || W.biome[i] >= 26) { W.biome[i] = 21; W.npp[i] *= 0.1; } // Badlands World: living land poisoned to barren rock; ice sheets (4) are left alone
     }
   }
 };
@@ -193,7 +223,7 @@ WM.Planet.features = function (W, P, rng) {
     if (sea.comps.length && sea.comps[0].area / tot > 0.4) {
       for (var b = 0; b < 3; b++) {
         var c2 = -1; for (var t = 0; t < 200; t++) { var q = rng.int(0, N - 1); if (W.elev[q] < -3000 && Math.abs(g.lat[q]) < 1) { c2 = q; break; } }
-        if (c2 >= 0 && !features.some(function (f) { return (f.type === 'Ocean' || f.type === 'Sea') && WM.Civ.gc(g, f.cell, c2) < 4000; })) features.push({ type: 'Ocean', name: lang.name() + ' Ocean', cell: c2, area: 0 });
+        if (c2 >= 0 && !features.some(function (f) { return (f.type === 'Ocean' || f.type === 'Sea') && g.gc(f.cell, c2) < 4000; })) features.push({ type: 'Ocean', name: lang.name() + ' Ocean', cell: c2, area: 0 });
       }
     }
   }
@@ -212,6 +242,7 @@ WM.Planet.features = function (W, P, rng) {
   (W.lakes || []).slice().sort(function (a, b) { return b.area - a.area; }).slice(0, 6).forEach(function (L) {
     features.push({ type: L.type === 'open' ? 'Lake' : (L.type === 'salt lake' ? 'Salt lake' : 'Salt flat'), name: 'Lake ' + lang.name(), cell: L.cells[0], area: L.area });
   });
+  if (WM.Regions) WM.Regions.run(W, P, rng, lang).forEach(function (f) { features.push(f); }); // WWN-style terrain regions read off the simulated terrain
   W.features = features;
   // name plates
   W.plates.forEach(function (pl) { pl.name = lang.name() + ' Plate'; });
@@ -221,7 +252,7 @@ WM.Planet.stats = function (W, P) {
   var g = W.grid, N = g.N, i, land = 0, tA = 0, ta = 0, pA = 0, maxH = -1e9, minH = 1e9, iceA = 0, forest = 0;
   for (i = 0; i < N; i++) {
     var a = g.area[i]; ta += a; tA += W.tempAnn[i] * a;
-    if (W.elev[i] > 0 || !P.hasOceans) { land += a; pA += W.precipAnn[i] * a; if (W.biome[i] >= 6 && W.biome[i] <= 8 || W.biome[i] === 14 || W.biome[i] === 15) forest += a; }
+    if (W.elev[i] > 0 || !P.hasOceans) { land += a; pA += W.precipAnn[i] * a; if (W.biome[i] >= 6 && W.biome[i] <= 8 || W.biome[i] === 14 || W.biome[i] === 15 || W.biome[i] === 27 || W.biome[i] === 28) forest += a; }
     if (W.ice[i]) iceA += a;
     maxH = Math.max(maxH, W.elev[i]); minH = Math.min(minH, W.elev[i]);
   }

@@ -33,7 +33,7 @@ WM.Hazards.run = function (W, P) {
     // eruptions: live volcanism from arcs, rifts and hotspots
     H.volcano[i] = WM.clamp((W.volc ? W.volc[i] : 0) / 1.1 * (P.volcanic ? 1.4 : 1), 0, 1);
     if (!land) continue;
-    var Pa = W.precipAnn[i], s = WM.Geology.slope(g, W.elev, i);
+    var Pa = W.precipAnn[i], s = WM.Geology.slopeAt(W, i);
     H.flood[i] = W.flood ? W.flood[i] : 0;
     H.cyclone[i] = W.cyclone ? WM.clamp(W.cyclone[i] * (W.distSea[i] < cellKm * 2 ? 1 : Math.exp(-(W.distSea[i] - cellKm * 2) / 400)), 0, 1) : 0;
     // drought: worst in semi-arid farming country with a strongly seasonal or erratic rainfall

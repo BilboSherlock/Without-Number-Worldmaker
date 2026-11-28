@@ -368,7 +368,6 @@ WM.Economy.step = function (E) {
   WM.Economy.events(E, rng);
   WM.Economy.updatePrices(E);
   // ships
-  var S = E.sector;
   E.ships.forEach(function (sh) {
     var H = E.houses[sh.house];
     H.wealth -= sh.crew * 100 * 30 + sh.cap * 15; // crew pay (100 credits per crewman-day) plus berthing and maintenance

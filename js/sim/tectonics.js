@@ -17,17 +17,11 @@ WM.Tectonics.run = function (W, P, rng, noise) {
   }
   var pn = new Float32Array(N);
   for (i = 0; i < N; i++) pn[i] = noise.warped(g.x[i] * 3.0 + 11, g.y[i] * 3.0, g.z[i] * 3.0, 5, 1.2);
-  var plate = new Int16Array(N).fill(-1), h = new WM.Heap(N * 2);
-  for (k = 0; k < nP; k++) h.push(0, seeds[k] * 64 + k); // encode plate id in low bits
-  while (h.n > 0) {
-    var code = h.pop(), cost = h.topKey, c = Math.floor(code / 64), p = code % 64;
-    if (plate[c] >= 0) continue;
-    plate[c] = p;
-    for (k = 0; k < 8; k++) {
-      j = g.nbr[c * 8 + k]; if (j < 0 || plate[j] >= 0) continue;
-      h.push(cost + g.nd[c * 8 + k] * (0.15 + 2.2 * Math.pow(WM.clamp(pn[j] * 0.5 + 0.5, 0, 1), 2)) / rate[p], j * 64 + p);
-    }
-  }
+  // the plates grow from their seeds over the noise (the shared search: each cell takes the plate it was reached from)
+  var plate = new Int16Array(N).fill(-1);
+  for (k = 0; k < nP; k++) if (plate[seeds[k]] < 0) plate[seeds[k]] = k; // two seeds on one cell: the first plate has it
+  g.search({ src: seeds, heap: N * 2, label: plate,
+    cost: function (c, j, dg, kk) { return g.nd[c * 8 + kk] * (0.15 + 2.2 * Math.pow(WM.clamp(pn[j] * 0.5 + 0.5, 0, 1), 2)) / rate[plate[c]]; } });
 
   /* ---- 2. plate kinematics (Euler poles) ---- */
   var plates = [];
@@ -88,18 +82,7 @@ WM.Tectonics.run = function (W, P, rng, noise) {
   /* ---- 5. distance fields ---- */
   var samePlate = function (a, b) { return plate[a] === plate[b]; };
   // propagate boundary influence within each plate only
-  var bd = (function () {
-    var dist = new Float64Array(N).fill(Infinity), src = new Int32Array(N).fill(-1), hp = new WM.Heap(N);
-    isB.forEach(function (c) { dist[c] = 0; src[c] = c; hp.push(0, c); });
-    while (hp.n > 0) {
-      var c = hp.pop(), d = hp.topKey; if (d > dist[c] || d > 1500) continue;
-      for (var kk = 0; kk < 8; kk++) {
-        var jj = g.nbr[c * 8 + kk]; if (jj < 0 || !samePlate(c, jj)) continue;
-        var nd = d + g.nd[c * 8 + kk]; if (nd < dist[jj]) { dist[jj] = nd; src[jj] = src[c]; hp.push(nd, jj); }
-      }
-    }
-    return { dist: dist, src: src };
-  })();
+  var bd = WM.dijkstra(g, isB, null, function (c, j, d) { return samePlate(c, j) ? d : Infinity; }, 1500);
   var ridges = isB.filter(function (c) { return bType[c] === 5; });
   var dRidge = ridges.length ? WM.dijkstra(g, ridges, function (c) { return !crust[c]; }).dist : new Float32Array(N).fill(3000);
   var dOcean = WM.dijkstra(g, (function () { var a = []; for (var q = 0; q < N; q++) if (!crust[q]) a.push(q); return a; })(), null, null, 900).dist;
@@ -133,9 +116,10 @@ WM.Tectonics.run = function (W, P, rng, noise) {
     if (s >= 0) {
       var d = bd.dist[i], t2 = bType[s], m2 = bMag[s] * geoAmp, add = 0;
       switch (t2) {
-        case 1: add = m2 * 4.6 * WM.gauss(d, 380) * (0.45 + 0.85 * rid); orog[i] += WM.gauss(d, 380); break;
+        // collision belts load the crust beside them: a foreland basin runs along the mountain front
+        case 1: add = m2 * 4.6 * WM.gauss(d, 380) * (0.45 + 0.85 * rid) - 0.5 * m2 * WM.gauss(d - 650, 190); orog[i] += WM.gauss(d, 380); break;
         case 2: add = -m2 * 3.6 * WM.gauss(d, 90); break;
-        case 3: add = m2 * 3.6 * WM.gauss(d - 170, 140) * (0.5 + 0.8 * rid); volc[i] += WM.gauss(d - 150, 90); orog[i] += WM.gauss(d - 170, 160); break;
+        case 3: add = m2 * 3.6 * WM.gauss(d - 170, 140) * (0.5 + 0.8 * rid) - 0.4 * m2 * WM.gauss(d - 560, 170); volc[i] += WM.gauss(d - 150, 90); orog[i] += WM.gauss(d - 170, 160); break;
         case 4: add = m2 * 4.2 * WM.gauss(d - 110, 75) * (0.3 + 1.0 * rid); volc[i] += WM.gauss(d - 110, 70); break;
         case 5: add = 0.6 * WM.gauss(d, 120) - 0.5 * WM.gauss(d, 30); volc[i] += 0.3 * WM.gauss(d, 60); break;
         case 6: add = -0.55 * m2 * WM.gauss(d, 60) + 0.7 * m2 * WM.gauss(d - 130, 70); volc[i] += 0.5 * WM.gauss(d, 100); break;
@@ -153,24 +137,25 @@ WM.Tectonics.run = function (W, P, rng, noise) {
     var pl2 = Math.sqrt(pv[0] * pv[0] + pv[1] * pv[1] + pv[2] * pv[2]) || 1;
     hotspots.push({ cell: c0 });
     var pos = v.slice(), height = rng.range(3.5, 6.5), rad = rng.range(70, 140);
+    var raise = function (q, dd) { // one volcanic pile of the chain; step and height are the loop's current values
+      var bump = height * WM.gauss(dd, rad);
+      if (bump > 0.02) { elev[q] = Math.max(elev[q], elev[q] * 0.3 + bump + (crust[q] ? 0.3 : -3.0) * 0.5); volc[q] += WM.gauss(dd, rad) * (1 - step / 9); }
+    };
     for (var step = 0; step < 9; step++) {
-      var cc = g.cellOfVec(pos);
-      var ry = Math.ceil(rad / g.dyKm) + 1, cy = Math.floor(cc / g.W), cx = cc % g.W;
-      for (var yy = cy - ry; yy <= cy + ry; yy++) {
-        if (yy < 0 || yy >= g.H) continue;
-        var rxn = Math.min(g.W / 2, Math.ceil(rad / g.dxKm[yy]) + 1);
-        for (var xx = cx - rxn; xx <= cx + rxn; xx++) {
-          var q = g.idx(xx, yy);
-          var dd = Math.acos(WM.clamp(g.x[q] * pos[0] + g.y[q] * pos[1] + g.z[q] * pos[2], -1, 1)) * g.R;
-          var bump = height * WM.gauss(dd, rad);
-          if (bump > 0.02) { elev[q] = Math.max(elev[q], elev[q] * 0.3 + bump + (crust[q] ? 0.3 : -3.0) * 0.5); volc[q] += WM.gauss(dd, rad) * (1 - step / 9); }
-        }
-      }
+      g.eachNear(pos, rad, raise);
       height *= 0.8;
       for (var dim = 0; dim < 3; dim++) pos[dim] -= pv[dim] / pl2 * 0.035;
       var pn2 = Math.sqrt(pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]); pos = pos.map(function (u) { return u / pn2; });
     }
   }
+
+  /* ---- 7b. flood-basalt provinces, intraplate rifts and freak-geology relief ---- */
+  W.legacy = WM.Tectonics.extras(g, P, rng, noise, elev, crust, volc, orog) || [];
+
+  /* ---- 7c. rock hardness: old cratons, igneous bodies and resistant strata survive erosion, soft basins do not ---- */
+  var hard = new Float32Array(N);
+  for (i = 0; i < N; i++) hard[i] = WM.clamp(0.5 + 0.4 * noise.fbm(g.x[i] * 7 + 80, g.y[i] * 7, g.z[i] * 7, 3) + 0.25 * (age[i] - 1.8) / 1.6 + 0.2 * Math.min(1, volc[i]), 0, 1);
+  W.hard = hard;
 
   /* ---- 8. sea level: area-weighted to hit target land fraction ---- */
   var sea = P.landFrac >= 0.999 ? -1e9 : g.percentile(elev, 1 - P.landFrac);
@@ -182,23 +167,64 @@ WM.Tectonics.run = function (W, P, rng, noise) {
   W.hotspots = hotspots; W.plateVel = [vx, vy, vz];
 };
 
+// visit every cell within rad km of cell c0; fn(cell, distance / rad)
+WM.Tectonics.stamp = function (g, c0, rad, fn) {
+  g.eachNear([g.x[c0], g.y[c0], g.z[c0]], rad, function (q, d) { if (d < rad) fn(q, d / rad); });
+};
+WM.Tectonics.extras = function (g, P, rng, noise, elev, crust, volc, orog) {
+  var N = g.N, tx = P.tx || {}, i, n, st = WM.Tectonics.stamp, cellKm = Math.sqrt(g.totalArea / N);
+  var legacy = [];
+  var landCell = function () { for (var t = 0; t < 60; t++) { var c = rng.int(0, N - 1); if (crust[c]) return c; } return rng.int(0, N - 1); };
+  // large igneous provinces: broad stepped lava plateaus (traps) with a volcanic rim
+  var nl = rng.int(0, 2) + (tx.lipN || 0) + (P.volcanic ? 2 : 0);
+  for (n = 0; n < nl; n++) {
+    var c0 = landCell(), rad = rng.range(500, 1000), ht = rng.range(0.9, 1.6);
+    st(g, c0, rad, function (q, u) {
+      var w = WM.smooth(1, 0.5, u), step = Math.round(noise.fbm(g.x[q] * 9 + n * 7, g.y[q] * 9, g.z[q] * 9, 2) * 3) * 0.12;
+      if (w > 0 && crust[q]) { elev[q] = Math.max(elev[q], elev[q] * 0.5 + (ht + step) * w); volc[q] += 0.35 * w; }
+    });
+  }
+  // tepuis: sheer-sided table mountains standing out of the lowlands
+  for (n = 0; n < (tx.tepuiN || 0); n++) {
+    var c1 = landCell(), r1 = rng.range(Math.max(70, cellKm * 1.5), Math.max(150, cellKm * 3)), h1 = rng.range(1.0, 2.0);
+    st(g, c1, r1, function (q, u) { var w = WM.smooth(1.0, 0.8, u); if (w > 0 && crust[q]) { elev[q] += h1 * w * (0.92 + 0.08 * noise.fbm(g.x[q] * 14, g.y[q] * 14, g.z[q] * 14, 2)); orog[q] += 0.3 * w; } });
+  }
+  // spires and inselbergs: narrow towers of resistant rock
+  for (n = 0; n < (tx.spireN || 0); n++) {
+    var c2 = landCell(), r2 = Math.max(60, cellKm * 1.2), h2 = rng.range(1.2, 2.6);
+    st(g, c2, r2 * 1.6, function (q, u) { if (crust[q]) elev[q] += h2 * Math.exp(-u * u * 4); });
+  }
+  // a pit: a collapsed megastructure leaves a steep-walled hole tens of miles across (a Worlds Without Number terrain feature)
+  if (rng.chance(0.3 + (P.ruinsHint ? 0.2 : 0))) {
+    var cp = landCell(), rp = rng.range(Math.max(80, cellKm * 0.9), Math.max(160, cellKm * 1.6)), dp = rng.range(0.7, 1.2);
+    st(g, cp, rp * 1.3, function (q, u) { if (crust[q]) elev[q] -= dp * WM.smooth(1.0, 0.65, u); });
+    legacy.push({ kind: 'pit', cell: cp, radius: rp });
+  }
+  // intraplate rifts and fault scars: a great-circle arc with a graben floor and shoulder uplift
+  for (n = 0; n < (tx.riftN || 0); n++) {
+    var a = rng.unitVec(), r = rng.unitVec(), b0 = [r[1] * a[2] - r[2] * a[1], r[2] * a[0] - r[0] * a[2], r[0] * a[1] - r[1] * a[0]], bl = Math.sqrt(b0[0] * b0[0] + b0[1] * b0[1] + b0[2] * b0[2]) || 1;
+    var b = [b0[0] / bl, b0[1] / bl, b0[2] / bl], nn = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = rng.range(1200, 2800) / g.R, wig = rng.range(0, 6.28);
+    for (i = 0; i < N; i++) {
+      var px = g.x[i], py = g.y[i], pz = g.z[i], along = Math.atan2(px * b[0] + py * b[1] + pz * b[2], px * a[0] + py * a[1] + pz * a[2]);
+      if (along < 0 || along > len) continue;
+      var d = Math.asin(WM.clamp(px * nn[0] + py * nn[1] + pz * nn[2], -1, 1)) * g.R + 25 * Math.sin(along * 14 + wig), env = Math.sin(Math.PI * along / len);
+      if (!crust[i]) continue;
+      elev[i] += env * (-0.5 * WM.gauss(d, 40) + 0.35 * WM.gauss(Math.abs(d) - 100, 55)); volc[i] += env * 0.3 * WM.gauss(d, 70);
+    }
+  }
+  return legacy;
+};
+
 /* craters for airless / thin-atmosphere worlds */
 WM.Tectonics.craters = function (W, rng, count) {
   var g = W.grid;
   for (var n = 0; n < count; n++) {
-    var v = rng.unitVec(), rad = 30 * Math.pow(1 - rng(), -0.9); rad = Math.min(rad, 900);
-    var depth = Math.min(4500, rad * 25), cc = g.cellOfVec(v), cy = Math.floor(cc / g.W), cx = cc % g.W;
-    var ry = Math.ceil(rad * 1.6 / g.dyKm) + 1;
-    for (var yy = cy - ry; yy <= cy + ry; yy++) {
-      if (yy < 0 || yy >= g.H) continue;
-      var rxn = Math.min(g.W / 2, Math.ceil(rad * 1.6 / g.dxKm[yy]) + 1);
-      for (var xx = cx - rxn; xx <= cx + rxn; xx++) {
-        var q = g.idx(xx, yy);
-        var d = Math.acos(WM.clamp(g.x[q] * v[0] + g.y[q] * v[1] + g.z[q] * v[2], -1, 1)) * g.R / rad;
-        if (d > 1.6) continue;
-        var prof = d < 1 ? (d * d - 1) : 0.25 * WM.gauss(d - 1, 0.25);
-        W.elev[q] += prof * depth * (d < 1 ? 1 : 0.5);
-      }
-    }
+    var v = rng.unitVec(), rad = Math.min(900, 30 * Math.pow(1 - rng(), -0.9));
+    var depth = Math.min(4500, rad * 25);
+    g.eachNear(v, rad * 1.6, function (q, km) { // bowl inside the rim, raised ejecta blanket out to 1.6 radii
+      var d = km / rad; if (d > 1.6) return;
+      var prof = d < 1 ? (d * d - 1) : 0.25 * WM.gauss(d - 1, 0.25);
+      W.elev[q] += prof * depth * (d < 1 ? 1 : 0.5);
+    });
   }
 };

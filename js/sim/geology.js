@@ -96,9 +96,9 @@ WM.Geology.run = function (W, P, rng, noise) {
   // soils
   for (i = 0; i < N; i++) {
     var hh = W.elev[i], s = 0;
-    if (hh <= 0 || (W.lake && (W.lake[i] === 1 || W.lake[i] === 2))) { soil[i] = 0; continue; }
+    if (hh <= 0 || (W.lake && (WM.isLake(W.lake[i])))) { soil[i] = 0; continue; }
     var T = W.tempAnn[i], Pp = W.precipAnn[i], pet = W.pet[i], rr = rock[i];
-    var slope = WM.Geology.slope(g, W.elev, i);
+    var slope = WM.Geology.slopeAt(W, i);
     var mi = Pp / Math.max(1, pet); // moisture index
     if (!P.biosphere || P.biosphere === 'none') s = 13;
     else if (W.ice && W.ice[i] === 2) s = 0;
@@ -152,5 +152,12 @@ WM.Geology.slope = function (g, h, i) { // m per km, max to neighbours
   var s = 0;
   for (var k = 0; k < 8; k++) { var j = g.nbr[i * 8 + k]; if (j < 0) continue; s = Math.max(s, Math.abs(h[i] - Math.max(0, h[j])) / g.nd[i * 8 + k]); }
   return s;
+};
+// Slope of the finished terrain at cell i. Every stage after erosion asks for it, so the field is computed once and kept
+// on the world (W.slope); WM.Erosion.run clears it whenever it reshapes the ground.
+WM.Geology.slopeAt = function (W, i) {
+  var f = W.slope;
+  if (!f) { var g = W.grid, N = g.N; f = W.slope = new Float64Array(N); for (var c = 0; c < N; c++) f[c] = WM.Geology.slope(g, W.elev, c); }
+  return f[i];
 };
 WM.Geology.dryMonths = function (W, i) { var d = 0; for (var m = 0; m < 12; m++) if (W.precipM[m][i] < 40) d++; return d; };

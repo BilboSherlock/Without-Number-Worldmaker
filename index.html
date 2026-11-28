@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Without Number Worldmaker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=VT323&display=swap">
-<link rel="stylesheet" href="css/style.css?v=19">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=VT323&display=swap">
+<link rel="stylesheet" href="css/style.css?v=43">
+<link rel="stylesheet" href="css/shell.css?v=48">
 </head>
 <body data-theme="amber" class="crt">
 <header class="topbar">
@@ -14,9 +15,8 @@
   <nav id="views">
     <button data-tab="sector" class="active"><kbd>1</kbd>Sector</button>
     <button data-tab="planet"><kbd>2</kbd>Surface</button>
-    <button data-tab="economy"><kbd>3</kbd>Markets</button>
-    <button data-tab="sheet"><kbd>4</kbd>Dossier</button>
-    <button data-tab="about"><kbd>5</kbd>Manual</button>
+    <button data-tab="sheet"><kbd>3</kbd>Dossier</button>
+    <button data-tab="about"><kbd>4</kbd>Manual</button>
   </nav>
   <div class="crumbs" id="crumbs"></div>
   <div class="status" id="status"></div>
@@ -35,13 +35,21 @@
 
     <div class="pane ctl" data-for="sector">
       <div class="ph"><span>Sector</span></div>
+      <div id="secSummary" class="summary"></div>
+      <details><summary>Sector factions</summary><div id="secFactions"></div></details>
+      <div class="ph" style="margin-top:16px"><span>Economy</span><span class="phx">Suns of Gold</span></div>
+      <div id="secEcon"></div>
+      <div class="ph" style="margin-top:16px"><span>Obsidian vault</span></div>
+      <div id="vaultStatus" class="hint small">Looking for the vault…</div>
+      <div class="row"><button id="vaultReload" class="primary" title="Read the System, Planet, Faction, Corporation and Campaign Start notes again">Reload from vault</button><button id="vaultPick" title="Only needed when the page is opened without serve.py: give the browser read access to the vault folder">Choose folder…</button></div>
+      <label class="chk"><input type="checkbox" id="vaultLive" checked> Reload when notes change</label>
+      <details id="secVault" style="display:none"><summary>Vault notes</summary><div id="secVaultNotes"></div></details>
+      <div class="ph" style="margin-top:16px"><span>Generate</span></div>
       <label>Seed <span class="inline"><input id="secSeed" value="perilous"><button id="secRand" title="Random seed">⟳</button></span></label>
       <div class="row"><button id="secGen" class="primary">Generate sector</button></div>
       <label class="chk"><input type="checkbox" id="secLanes" checked> Spike lanes</label>
       <div class="row"><button id="secExport">Export</button><label class="filebtn" title="Sector JSON, or a CSV export of an Obsidian Bases sector table">Import<input type="file" id="secImport" accept=".json,.csv"></label></div>
       <div class="row"><button id="secExample" title="examples/Sector Summary.csv">Load Obsidian example</button></div>
-      <div id="secSummary" class="summary"></div>
-      <details><summary>Sector factions</summary><div id="secFactions"></div></details>
     </div>
 
     <div class="pane ctl" data-for="planet" id="planetForm">
@@ -60,11 +68,15 @@
         <label>World tags</label>
         <div id="tagList" class="tags"></div>
         <div class="inline"><select id="pTagAdd"></select><button id="pTagBtn">Add</button></div>
+        <label title="Worlds Without Number Wilderness, Ruin, Community and Court tags. Each is forced into the world: sites go where their terrain fits, community tags to a city, court tags to the largest polity.">WWN tags</label>
+        <div id="wwnList" class="tags"></div>
+        <div class="inline"><select id="pWwnAdd"></select><button id="pWwnBtn">Add</button></div>
         <label class="chk"><input type="checkbox" id="pTidal"> Tidally locked</label>
       </details>
       <details><summary>Physical simulation</summary>
-        <label>Resolution <select id="pRes"><option value="256">256 × 128 (draft)</option><option value="384">384 × 192</option><option value="512">512 × 256</option><option value="768" selected>768 × 384 (full detail)</option></select></label>
+        <label>Resolution <select id="pRes"><option value="256">256 × 128 (draft)</option><option value="384">384 × 192</option><option value="512">512 × 256</option><option value="768" selected>768 × 384 (full detail)</option><option value="1024">1024 × 512 (ultra, about a minute)</option></select></label>
         <label>Radius (km) <input type="number" id="pRadius" min="1500" max="15000" step="100"></label>
+        <label title="Years since planetfall: one landing founds the first colony and its survey opens the other sites over the years after. Set per world (about three centuries in this sector; a worldPlanetfall year in the note overrides it)">Since planetfall (years) <input type="number" id="pHist" min="60" max="800" step="10" value="300"></label>
         <label>Tectonic plates <input type="range" id="pPlates" min="4" max="40"><output></output></label>
         <label>Plate speed <input type="range" id="pSpeed" min="0.3" max="2.5" step="0.1"><output></output></label>
         <label>Land fraction <input type="range" id="pLand" min="0.02" max="0.95" step="0.01"><output></output></label>
@@ -80,12 +92,31 @@
       <div id="pTimings" class="hint small"></div>
     </div>
 
-    <div class="pane ctl" data-for="economy" id="econLeft"></div>
+    <div class="pane ctl" data-for="planet" id="stRail">
+      <div class="ph"><span>Settlements</span><span class="phx" id="stCount"></span></div>
+      <div id="stList" class="stlist"></div>
+      <div class="row"><button id="stNew" class="primary" title="Start a session-only settlement on the world selected in the navigator">New on <span id="stWorldName">this world</span></button></div>
+      <div class="ph" style="margin-top:14px"><span>Generation</span><span class="phx" id="stSrc"></span></div>
+      <label title="Which Without Number assumptions apply">Profile <select id="stProfile"></select></label>
+      <div id="stModules" class="stmods"></div>
+      <label title="Quick: profile and seed only. Guided: set the main choices below. Custom: also edit any property in the Data view.">Mode <select id="stMode"><option>Quick</option><option>Guided</option><option>Custom</option></select></label>
+      <label>Seed <span class="inline"><input id="stSeed" spellcheck="false"><button id="stSeedRand" title="New seed">⟳</button></span></label>
+      <div id="stGuided"></div>
+      <label title="Timeline: major events only. Decadal / Five Years / Annual: a stepped simulation">History <select id="stHist"><option value="">Automatic</option><option>None</option><option>Timeline</option><option>Decadal</option><option>Five Years</option><option>Annual</option></select></label>
+      <div class="row"><button id="stGen" class="primary big">Generate</button></div>
+      <div class="row"><button id="stUndo" title="Undo the last change in this session">Undo</button><button id="stRedo">Redo</button><button id="stReset" title="Drop every session change and regenerate from the note">Reset</button></div>
+      <div class="ph" style="margin-top:14px"><span>Copy out</span></div>
+      <div class="row"><button id="stCopyYaml" title="Frontmatter for a settlement note">YAML</button><button id="stCopyYamlA" title="Frontmatter with a comment on each line saying where the value came from">YAML + sources</button><button id="stCopyMd" title="A readable write-up">Markdown</button></div>
+      <p class="hint small">Read-only: nothing is written to the vault. Copy what you want to keep and paste it into Obsidian yourself.</p>
+    </div>
   </aside>
 
   <!-- SECTOR -->
   <section id="tab-sector" class="tab active">
-    <div class="center"><div class="frame"><canvas id="sectorCanvas"></canvas></div></div>
+    <div class="center"><div class="frame"><canvas id="sectorCanvas"></canvas><div id="secTip" class="maptip"></div>
+      <div class="maptools" role="group" aria-label="Map shows"><span class="hint small">Map</span><span id="mapModes" class="seg"></span></div>
+      <div class="mapkey" id="secKey"></div></div>
+      <div id="secLog" class="econlog min"></div></div>
     <aside class="right" id="sysPanel"><p class="hint">Select a hex, or a system in the navigator.</p></aside>
   </section>
 
@@ -95,25 +126,29 @@
       <div class="toolbar">
         <span class="lsel"><button id="layerPrev" class="ghost" title="Previous layer [">‹</button><select id="layerSel"></select><button id="layerNext" class="ghost" title="Next layer ]">›</button></span>
         <span class="monthbox">Month <input type="range" id="monthSel" min="-1" max="11" value="-1"><b id="monthLbl">Annual</b></span>
-        <button id="projBtn">Globe</button>
-        <button id="fitBtn">Reset</button>
+        <span class="sep"></span>
+        <button id="projBtn" title="Flat map / globe [G]">Globe</button>
+        <button id="fitBtn" title="Reset zoom and pan">Reset view</button>
         <details class="ovmenu"><summary>Overlays ▾</summary><div class="ovs" id="ovBox"></div></details>
-        <button id="pngBtn">PNG</button>
+        <span class="sep"></span>
+        <button id="pngBtn" title="Save the current view as PNG">PNG</button>
       </div>
-      <div class="mapwrap"><canvas id="mapCanvas"></canvas><div id="tooltip"></div><div id="legend"></div>
+      <!-- the settlement open on the map: its pages (its Map page is the surface map itself) -->
+      <div class="toolbar" id="stNav" hidden></div>
+      <div class="mapwrap" id="surfWrap"><canvas id="mapCanvas"></canvas><div id="tooltip"></div><div id="legend"></div>
+        <div id="stLayers" class="stlayers" hidden></div><div id="stLegend" class="mapkey stkey" hidden></div>
+        <div id="stMapWrap" class="stmapwrap" hidden><canvas id="stMap"></canvas><div id="stTip" class="maptip"></div></div>
+        <div id="stBody" class="stbody" hidden></div>
         <div id="mapEmpty" class="empty"><pre>
  .------------------------------.
  |  NO SURFACE DATA IN MEMORY   |
  '------------------------------'</pre><p id="emptyWho">Pick a world in the navigator.</p><button id="emptySim" class="primary">Simulate <kbd>S</kbd></button></div>
       </div>
     </div>
-    <aside class="right" id="cellPanel"><p class="hint">Run a simulation, then hover or click the map.</p></aside>
-  </section>
-
-  <!-- MARKETS -->
-  <section id="tab-economy" class="tab">
-    <div class="center"><div class="econmap frame"><canvas id="econCanvas"></canvas></div><div id="econLog" class="econlog"></div></div>
-    <aside class="right wide" id="econRight"></aside>
+    <aside class="right" id="surfPanel">
+      <div id="stInspector" hidden></div>
+      <div id="cellPanel"><p class="hint">Run a simulation, then hover or click the map.</p></div>
+    </aside>
   </section>
 
   <!-- DOSSIER -->
@@ -129,7 +164,11 @@
  W O R L D M A K E R   //   sector-to-surface terminal</pre>
       <h2>Using the terminal</h2>
       <table class="keys"><tr><th>Key</th><th>Action</th></tr>
-      <tr><td>1 – 5</td><td>Sector, Surface, Markets, Dossier, Manual</td></tr>
+      <tr><td>Ctrl K or K</td><td>Command palette: type part of any view, system, world, settlement, map fill, surface layer, dossier section or action and press Enter</td></tr>
+      <tr><td>?</td><td>Show every key</td></tr>
+      <tr><td>N / I</td><td>Hide or show the navigator / the inspector (or click the tabs on the map's edges). Drag either panel's edge to resize it; double-click the edge to reset</td></tr>
+      <tr><td>1 – 4</td><td>Sector, Surface, Dossier, Manual</td></tr>
+      <tr><td>M</td><td>Cycle the sector map's market layer (systems, trade class, Friction, balance, exchange rate)</td></tr>
       <tr><td>/</td><td>Search the navigator (systems, worlds, tags, hexes)</td></tr>
       <tr><td>↑ ↓ Enter</td><td>Move through the navigator and open the highlighted entry</td></tr>
       <tr><td>S</td><td>Simulate the current world</td></tr>
@@ -138,7 +177,7 @@
       <tr><td>T</td><td>Cycle phosphor colour (amber, green, ice)</td></tr>
       <tr><td>C</td><td>Toggle scanlines</td></tr>
       <tr><td>Esc</td><td>Clear the search or the map selection</td></tr></table>
-      <p class="hint">Everything is reachable from the navigator on the left. Pick a system to see it on the sector map; pick a world to open its surface. The dossier and markets follow whichever world is current. Simulated worlds stay in memory (the last four), so moving between them is instant.</p>
+      <p class="hint">Everything is reachable from the navigator on the left. Pick a system to see it on the sector map; pick a world to open its surface. The dossier follows whichever world is current. Markets live where the worlds are: switch the sector map to a market layer to see trade flows and ships, read each world's trade table and roll deals on its card or in its surface overview, and advance time from the Economy section of the sector rail. Simulated worlds stay in memory (the last four, or three at full detail), so moving between them is instant. You can keep browsing while a world simulates; it is filed under the world you started it on.</p>
 
       <h1>Without Number Worldmaker</h1>
       <p>A sector-to-surface worldbuilding tool for <em>Stars Without Number</em>, with a discovery-and-danger layer for <em>Perilous Void</em>-style exploration. Every world rolled on the SWN tables (atmosphere, temperature, biosphere, population, tech level, two world tags) is translated into physical parameters and run through a chain of planetary simulations inspired by Gleba and Orogen.</p>
@@ -162,29 +201,51 @@
     </article>
   </section>
 </main>
-<footer id="statusline"><span id="hoverLine">ready.</span><span class="keys"><kbd>/</kbd>search <kbd>1-5</kbd>views <kbd>S</kbd>simulate <kbd>[ ]</kbd>layers <kbd>G</kbd>globe <kbd>T</kbd>colour</span></footer>
+<footer id="statusline"><span id="hoverLine">ready.</span><span class="keys"><kbd>K</kbd>commands <kbd>?</kbd>keys <kbd>/</kbd>search <kbd>1-4</kbd>views <kbd>M</kbd>market map <kbd>S</kbd>simulate <kbd>[ ]</kbd>layers <kbd>G</kbd>globe <kbd>T</kbd>colour</span></footer>
 
-<script src="js/core.js?v=19"></script>
-<script src="js/swn.js?v=19"></script>
-<script src="js/perilous.js?v=19"></script>
-<script src="js/sim/tectonics.js?v=19"></script>
-<script src="js/sim/erosion.js?v=19"></script>
-<script src="js/sim/climate.js?v=19"></script>
-<script src="js/sim/hydrology.js?v=19"></script>
-<script src="js/sim/geology.js?v=19"></script>
-<script src="js/sim/biomes.js?v=19"></script>
-<script src="js/sim/hazards.js?v=19"></script>
-<script src="js/sim/civ.js?v=19"></script>
-<script src="js/sim/society.js?v=19"></script>
-<script src="js/sim/transport.js?v=19"></script>
-<script src="js/import.js?v=19"></script>
-<script src="js/sim/planet.js?v=19"></script>
-<script src="js/surface.js?v=19"></script>
-<script src="js/render.js?v=19"></script>
-<script src="js/detail.js?v=19"></script>
-<script src="js/sector.js?v=19"></script>
-<script src="js/economy.js?v=19"></script>
-<script src="js/ui.js?v=19"></script>
-<script src="js/econui.js?v=19"></script>
+<script src="js/core.js?v=36"></script>
+<script src="js/swn.js?v=33"></script>
+<script src="js/perilous.js?v=33"></script>
+<script src="js/sim/tectonics.js?v=34"></script>
+<script src="js/sim/erosion.js?v=33"></script>
+<script src="js/sim/climate.js?v=33"></script>
+<script src="js/sim/hydrology.js?v=33"></script>
+<script src="js/sim/geology.js?v=33"></script>
+<script src="js/sim/biomes.js?v=33"></script>
+<script src="js/sim/hazards.js?v=33"></script>
+<script src="js/sim/settle.js?v=33"></script>
+<script src="js/sim/colony.js?v=35"></script>
+<script src="js/sim/civ.js?v=35"></script>
+<script src="js/sim/society.js?v=33"></script>
+<script src="js/sim/tags.js?v=33"></script>
+<script src="js/sim/validate.js?v=33"></script>
+<script src="js/sim/wwn.js?v=33"></script>
+<script src="js/sim/regions.js?v=33"></script>
+<script src="js/sim/transport.js?v=33"></script>
+<script src="js/import.js?v=34"></script>
+<script src="js/vault.js?v=34"></script>
+<script src="js/settlement/data.js?v=40"></script>
+<script src="js/settlement/engine.js?v=44"></script>
+<script src="js/settlement/space.js?v=42"></script>
+<script src="js/settlement/map.js?v=50"></script>
+<script src="js/settlement/life.js?v=47"></script>
+<script src="js/settlement/works.js?v=41"></script>
+<script src="js/settlement/ground.js?v=49"></script>
+<script src="js/settlement/plan.js?v=61"></script>
+<script src="js/settlement/paint.js?v=8"></script>
+<script src="js/settlement/atlas.js?v=9"></script>
+<script src="js/sim/planet.js?v=34"></script>
+<script src="js/surface.js?v=33"></script>
+<script src="js/render.js?v=40"></script>
+<script src="js/terrain.js?v=37"></script>
+<script src="js/field.js?v=4"></script>
+<script src="js/detail.js?v=37"></script>
+<script src="js/glmap.js?v=39"></script>
+<script src="js/sector.js?v=33"></script>
+<script src="js/economy.js?v=33"></script>
+<script src="js/econui.js?v=33"></script>
+<script src="js/ui.js?v=45"></script>
+<script src="js/settlement/view.js?v=54"></script>
+<script src="js/shell.js?v=49"></script>
 </body>
 </html>
