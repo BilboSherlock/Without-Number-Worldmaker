@@ -7,7 +7,7 @@ Plain ES modules, no build step, no dependencies. **It never writes to your vaul
 ```
 python serve.py                 # then open http://localhost:8766
 python serve.py 8800            # another port
-python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT)
+python serve.py --vault "D:\Vaults\My Vault"     # another vault (or set WM_VAULT, or put the path in vault.local)
 npm test                        # static check, then 129 tests (see docs/systems.md for the other tools)
 ```
 

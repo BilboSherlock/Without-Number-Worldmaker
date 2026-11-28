@@ -1,6 +1,6 @@
 /**
  * The worlds of your own vault, for tools: read exactly as the app reads them (sector/vault.js), from disk, and never
- * written to. The vault is the one serve.py serves: a path given, or WM_VAULT, or serve.py's own default.
+ * written to. The vault is the one serve.py serves: a path given, or WM_VAULT, or the path written in vault.local.
  */
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative, basename } from 'node:path';
@@ -9,7 +9,7 @@ import { paramsFromWorld, applyWorldRules, SIM_LEVEL } from '../../src/world/par
 import { ROOT } from './modules.mjs';
 
 export function vaultPath(given) {
-  const fallback = () => /DEFAULT_VAULT = r"([^"]+)"/.exec(readFileSync(join(ROOT, 'serve.py'), 'utf8'))?.[1];
+  const fallback = () => { const local = join(ROOT, 'vault.local'); return existsSync(local) ? readFileSync(local, 'utf8').replace(/^\uFEFF/, '').trim() : ''; };
   return given || process.env.WM_VAULT || fallback();
 }
 

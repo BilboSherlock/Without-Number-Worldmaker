@@ -43,7 +43,7 @@ Then open **http://localhost:8765**.
 
 ```
 python serve.py 8800                          # another port
-python serve.py --vault "D:\Vaults\My Vault"  # another vault (or set WM_VAULT)
+python serve.py --vault "D:\Vaults\My Vault"  # another vault (or set WM_VAULT, or put the path in vault.local)
 ```
 
 The server listens on this machine only. It serves the app with caching switched off, so edits show at once, and it gives the page a read-only view of the vault.

@@ -13,7 +13,7 @@ take its sector straight from your notes instead of from an exported CSV:
 
 Nothing is ever written to the vault. Only .md files under the vault root are read; folder names are checked so a request
 cannot leave the vault, and links that point outside it are not followed. The vault is found from --vault, then the
-WM_VAULT environment variable, then the default below. The server listens on this machine only.
+WM_VAULT environment variable, then the path written in vault.local beside this file. The server listens on this machine only.
 """
 import argparse
 import http.server
@@ -23,7 +23,15 @@ import sys
 import urllib.parse
 
 APP_ROOT = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_VAULT = r"D:\Vaults\My Vault"
+def local_vault():
+    """The vault named in vault.local beside this file (yours alone: git ignores it), or "" when there is none."""
+    try:
+        with open(os.path.join(APP_ROOT, "vault.local"), encoding="utf-8-sig") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 DEFAULT_DIRS = ["Systems", "Factions", "Campaign Starts", "Megacorps", "Timeline", "NPCs", "Settlements"]
 SKIP_DIRS = {".obsidian", ".git", ".trash", "node_modules", "__meta__"}
 MAX_NOTE_BYTES = 600 * 1024
@@ -31,7 +39,8 @@ API_PREFIX = "/api/vault/"
 
 
 def vault_root(args):
-    return os.path.realpath(args.vault or os.environ.get("WM_VAULT") or DEFAULT_VAULT)
+    # with none named, a folder that is not there: never fall back to serving the app's own folder as a vault
+    return os.path.realpath(args.vault or os.environ.get("WM_VAULT") or local_vault() or os.path.join(APP_ROOT, "no-vault-set"))
 
 
 def inside(root, path):
@@ -156,7 +165,7 @@ class Server(http.server.ThreadingHTTPServer):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port", nargs="?", type=int, default=8766)
-    ap.add_argument("--vault", help="path to the Obsidian vault (default: %s)" % DEFAULT_VAULT)
+    ap.add_argument("--vault", help="path to the Obsidian vault (default: WM_VAULT, or the path written in vault.local)")
     args = ap.parse_args()
     Handler.vault = vault_root(args)
     try:
