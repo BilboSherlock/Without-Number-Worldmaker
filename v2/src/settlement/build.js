@@ -77,7 +77,7 @@ export function buildTown(plan, S, o) {
   for (const run of runs) {
     const [x, y] = run.mid, dx = x - core.x, dy = y - core.y, d = Math.hypot(dx, dy);
     run.d = d;
-    run.c = 1 - Math.min(1, d / R);
+    run.c = o.centrality ?? 1 - Math.min(1, d / R);
     // how urban a spot is: its nearness to the middle, and a little the size of the whole
     run.u = clamp(run.c * 0.75 + Math.log10(Math.max(1, plan.popShown) / 1200) * 0.12, 0, 1);
     run.downwind = d > 1 ? ((dx * wind[0] + dy * wind[1]) / d) * (1 - run.c) : 0;

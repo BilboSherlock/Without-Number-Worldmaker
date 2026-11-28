@@ -86,5 +86,3 @@ export class Language {
   }
 }
 
-/** Convenience: a throwaway name from a seed. */
-export const nameFrom = (seed) => new Language(new Rng(seed)).name();

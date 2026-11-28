@@ -70,7 +70,7 @@ export class GroundRenderer {
     const level = levelForKm((Math.max(1, proj.mpp * 2) * 3) / 1000, W.grid.R), classed = level >= cover.base && layerId !== 'elevation';
     const hexRad = spacingKm(level, W.grid.R) / W.grid.R, exag = clamp(1.4 + Math.log10(Math.max(1, proj.mpp)) * 1.3, 1.4, 5);
     // a road in a town is a street on the town's own ground: the workers, which hold no towns, are told where they are
-    const cleared = [...surface.towns.values()].map((t) => ({ p: t.toVec(t.plan.core.x, t.plan.core.y), cos: Math.cos((t.plan.R * 0.9) / surface.Rm) }));
+    const cleared = { version: surface.townVersion, towns: [...surface.towns.values()].map((t) => t.ground()) };
     for (const step of [9, 4, 2]) {
       const w = Math.ceil((proj.width + 2 * mx) / step), h = Math.ceil((proj.height + 2 * my) / step);
       const job = { view: proj.view, step, mx, my, w, h, res: Math.max(1, proj.mpp * step), layerId, level, classed, hexRad, cell: proj.mpp * step, exag, cleared };
@@ -244,8 +244,8 @@ export class ObjectLayer {
       found = here;
     }
     if (run.cancelled) return;
-    // the workers hold no towns: nothing wild stands on a town's streets, roofs, yards or fields
-    this.found = surface.towns.size ? found.filter((o) => { const built = townAt(surface, o.p); return !built || built.kind === TOWN.PARK; }) : found;
+    // the workers hold no towns: nothing wild stands on a town's streets, roofs, yards or fields; its open and back land keeps trees
+    this.found = surface.towns.size ? found.filter((o) => { const built = townAt(surface, o.p); return !built || built.kind === TOWN.PARK || built.kind === TOWN.VERGE; }) : found;
     this.run = null;
     this.onFound();
   }

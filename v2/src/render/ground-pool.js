@@ -22,7 +22,7 @@ class Pool {
     this.broken = false;
     for (let i = 0; i < size; i++) {
       const w = new Worker(new URL('./ground-worker.js', import.meta.url), { type: 'module' });
-      const slot = { w, busy: false, world: null, bases: new Set() };
+      const slot = { w, busy: false, world: null, bases: new Set(), cleared: -1 };
       w.onmessage = (e) => this.#answer(slot, e.data);
       w.onerror = (e) => this.#fail(e.message);
       this.workers.push(slot);
@@ -53,13 +53,15 @@ class Pool {
   #feed() {
     for (const slot of this.workers) {
       if (slot.busy || !this.queue.length) continue;
-      const { world, base, message } = this.queue.shift();
+      const { world, base, cleared, message } = this.queue.shift();
       try {
         if (slot.world !== world) {
           slot.w.postMessage({ type: 'world', world: groundWorld(world) });
-          slot.world = world; slot.bases.clear();
+          slot.world = world; slot.bases.clear(); slot.cleared = -1;
         }
         if (base && !slot.bases.has(base.key)) { slot.w.postMessage({ type: 'base', key: base.key, colors: base.colors }); slot.bases.add(base.key); }
+        // the towns' ground is sent once, and again only when it changes
+        if (cleared && slot.cleared !== cleared.version) { slot.w.postMessage({ type: 'cleared', towns: cleared.towns }); slot.cleared = cleared.version; }
         slot.busy = true;
         slot.w.postMessage(message);
       } catch (e) { // a world that cannot be copied
@@ -73,13 +75,13 @@ class Pool {
    * Queue messages about one world; `reply` hears each answer.
    * @returns {{cancel: () => void, finished: Promise<boolean>}} `finished` is false if cancelled or the workers failed
    */
-  #submit(world, messages, reply, base = null) {
+  #submit(world, messages, reply, base = null, cleared = null) {
     const ticket = ++this.ticket;
     let done;
     const finished = new Promise((resolve) => { done = resolve; });
     if (messages.length) this.jobs.set(ticket, { reply, left: messages.length, done });
     else done(true);
-    for (const message of messages) this.queue.push({ world, base, message: { ...message, ticket } });
+    for (const message of messages) this.queue.push({ world, base, cleared, message: { ...message, ticket } });
     this.#feed();
     const cancel = () => {
       const job = this.jobs.get(ticket);
@@ -99,9 +101,9 @@ class Pool {
    * @param {(band: {y0:number, px, z, water}) => void} onBand
    */
   paint(W, job, base, onBand) {
-    const rows = Math.max(6, Math.ceil(job.h / (this.workers.length * 4))), messages = [];
-    for (let y0 = 0; y0 < job.h; y0 += rows) messages.push({ type: 'rows', job, base: base.key, y0, y1: Math.min(job.h, y0 + rows) });
-    return this.#submit(W, messages, onBand, base);
+    const rows = Math.max(6, Math.ceil(job.h / (this.workers.length * 4))), messages = [], { cleared, ...rest } = job;
+    for (let y0 = 0; y0 < job.h; y0 += rows) messages.push({ type: 'rows', job: rest, base: base.key, y0, y1: Math.min(job.h, y0 + rows) });
+    return this.#submit(W, messages, onBand, base, cleared);
   }
 
   /**

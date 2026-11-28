@@ -17,7 +17,6 @@ import { riverWidth, navigableWidth } from '../network/geometry.js';
 import { surfaceOf } from '../surface/field.js';
 import { cheapest } from './connections.js';
 
-export const ROAD_CLASSES = ['none', 'track', 'road', 'railway', 'maglev'];
 /** The hours that pass over a kilometre by one way of travelling, nights and halts included. */
 const hoursPerKm = (mode, tl) => daysFactor(mode, tl) / pace(mode, tl);
 const CLASS_MODE = [null, 'track', 'road', 'railway', 'maglev'];
@@ -203,11 +202,22 @@ export function runTransport(W, P, rng) {
     }
   }
 
-  /* what each town trades, by land and by sea */
+  /* what each town trades, by land and by water */
   const sea = cities.map(() => 0), place = new Map(cities.map((c, i) => [c.id, i]));
   for (const lane of T.seaLanes) {
     const i = place.get(lane.a), j = place.get(lane.b), load = (cities[i].total * cities[j].total) / (lane.km ** 2 + 2500);
     sea[i] += load; sea[j] += load;
+  }
+  // goods go by water inland too: towns on one stream deep enough for the age's boats trade down it and back
+  const onRiver = new Map(cities.filter((c) => W.riverOrder?.[c.cell] > 0 && riverWidth(W.discharge[c.cell]) >= navigableWidth(tl)).map((c) => [c.cell, c]));
+  for (const from of onRiver.values()) {
+    for (let cell = from.cell, km = 0, step = 0; step < 400 && km < 1500; step++) {
+      const next = W.flowTo[cell];
+      if (next < 0 || next === cell || (P.hasOceans && W.elev[next] <= 0)) break;
+      km += g.gc(cell, next); cell = next;
+      const to = onRiver.get(cell);
+      if (to) { const load = (from.total * to.total) / (km ** 2 + 2500); sea[place.get(from.id)] += load; sea[place.get(to.id)] += load; }
+    }
   }
   measureTrade(cities, { own, through, sea });
 

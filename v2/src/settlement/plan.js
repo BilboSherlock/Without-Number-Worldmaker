@@ -32,8 +32,9 @@ import { StreetIndex } from './parcels.js';
 import { buildTown } from './build.js';
 import { builtDensity } from './programme.js';
 import { pointInPoly, bbox as polyBox } from './geom.js';
-import { planSites, siteNeeds } from './sites.js';
+import { planSites, siteNeeds, nearRect } from './sites.js';
 import { Occupancy, footprintArea } from './buildings.js';
+import { growFootprint, WINDOW } from '../surface/footprint.js';
 import { validatePlan } from './validate.js';
 import { HexRaster } from './hexraster.js';
 import { standard, RURAL, MIN_JUNCTION } from '../ways/standards.js';
@@ -41,83 +42,110 @@ import { standard, RURAL, MIN_JUNCTION } from '../ways/standards.js';
 /** The frame is this many cells (of side `cs`) across and down. */
 const GW = 360, GH = 240;
 const SPACING = [62, 74, 95, 130, 160]; // street spacing in metres
+/** The steepest ground built on, by tech level. */
+const BUILDABLE = [0.45, 0.4, 0.34, 0.3, 0.28];
 const STREET_WORDS = ['Street', 'Lane', 'Row', 'Way', 'Road', 'Walk', 'Close', 'Terrace'];
 const MAIN_WORDS = ['High Street', 'Road', 'Highway', 'Pike', 'Avenue', 'Causeway'];
+/** The planet's ground about a town, in metres east (x) and south (y) of its position. */
+function planetGround(W, town) {
+  const surface = surfaceOf(W), centre = townVector(W, town), frame = tangentFrame(centre), tmp = {};
+  return (x, y, res) => {
+    const s = surface.natural(surface.offset(centre, x, -y, frame), Math.max(2, res), tmp);
+    return { z: s.z, water: s.water !== WATER.NONE, marsh: false };
+  };
+}
+
+/** Invented ground for a settlement with no planet under it: relief by its kind of site, its coast or river. */
+function inventedLandscape(S, rng, noise, R) {
+  const rough = { Plain: 6, Marsh: 2, River: 10, Coastal: 12, Plateau: 12, Desert: 14, Ice: 14, Forest: 18, Island: 22, Valley: 40, Hill: 45, Crater: 50, Mountain: 110 }[S.site] ?? 15;
+  const base = 40 + rng.next() * 60, sx = (rng.next() - 0.5) * 0.04, sy = (rng.next() - 0.5) * 0.04, relief = rough * (0.7 + rng.next() * 0.6);
+  const coast = S.site === 'Coastal' || S.site === 'Island' ? rng.pick([-1, 1]) : 0;
+  const river = S.site === 'River' || S.site === 'Valley' ? Math.cos(rng.next() * Math.PI) : null, riverY = river === null ? 0 : Math.sqrt(1 - river * river);
+  const riverWidth = S.site === 'River' ? clamp(R * 0.06, 10, 160) : 0, offset = (rng.next() - 0.5) * R * 0.25, ph1 = rng.next() * 6.28, ph2 = rng.next() * 6.28;
+  const wide = Math.max(760, R * 4.4);
+  /** `pad` widens water by the coarseness of whatever asks, so a narrow river is not lost between its points. */
+  const at = (px, py, pad = 0) => {
+    const n1 = noise.fbm(px / (wide * 0.35) + 3, py / (wide * 0.35), 1.7, 3), n2 = noise.fbm(px / Math.max(R * 0.5, 160) + 9, py / Math.max(R * 0.5, 160), 5.1, 3);
+    const central = 1 - smoothstep(0, R * 1.2, Math.hypot(px, py)) * 0.5;
+    let z = base + sx * px + sy * py + (n1 * relief * 0.9 + n2 * relief * 0.22 * central), water = 0, marsh = false;
+    if (coast) {
+      const d = px * coast;
+      const shore = R * (0.55 + 0.25 * noise.fbm(px / (R * 0.8) + 21, py / (R * 0.8), 3.3, 3));
+      z -= smoothstep(shore - R * 0.5, shore + R * 0.6, d) * 60 + Math.max(0, d - shore) * 0.05;
+      if (d > shore) { water = 1; z = Math.min(z, -2 - (d - shore) * 0.03); } else if (d > shore - R * 0.08) z = Math.min(z, 3 + (shore - d) * 0.08);
+    }
+    if (river !== null && riverWidth > 0) {
+      const t = px * river + py * riverY, across = -px * riverY + py * river;
+      const meander = Math.sin(t / (R * 0.9) + ph1) * R * 0.18 + Math.sin(t / (R * 0.37) + ph2) * R * 0.05 + offset;
+      const d = Math.abs(across - meander);
+      if (d < riverWidth / 2 + pad) { water = Math.max(water, 2); z = Math.min(z, -1); } else if (d < riverWidth * 2.5) z -= (1 - d / (riverWidth * 2.5)) * 6;
+    }
+    if (S.site === 'Marsh') {
+      if (noise.fbm(px / (R * 0.2) + 40, py / (R * 0.2), 2.2, 2) > 0.18 && !water) marsh = true;
+      if (marsh && noise.fbm(px / (R * 0.07) + 8, py / (R * 0.07), 7, 2) > 0.2) water = 1;
+    }
+    return { z, water, marsh };
+  };
+  return { at, biome: 7 };
+}
+
 /**
  * @param {object} S settlement from generateSettlement
- * @param {{W?: object, town?: object, world: object}} ctx
+ * @param {{W?: object, town?: object, world: object, quarter?: object}} ctx `quarter` plans a part of a great city past
+ *   its centre (quarters.js): where it is, which ground is its own and which roads cross it; all else is done the same
  */
 export function generatePlan(S, ctx) {
-  const { W, town } = ctx;
+  const { W, town, quarter } = ctx;
   const tl = clamp(Math.floor(+ctx.world.tech || 0), 0, 4);
   const rng = new Rng(`${S.planSeed ?? S.seed}:plan`), noise = new Noise(rng.fork('noise'));
   const lang = new Language(rng.fork('names'));
-  const density = builtDensity(tl, S.pop), builtArea = S.pop / density;
-  const Rfull = clamp(Math.sqrt(builtArea / Math.PI), 70, 24000);
-  const R = Math.min(Rfull, 1500);
+  // the ground the town's people take up: its plots, and a share more for streets and squares
+  // (never less than a hamlet's green, plots and lane, however few live there)
+  const density = builtDensity(tl, S.pop), area = Math.max(12000, (S.pop / density) * 1.12), R0 = Math.max(60, Math.sqrt(area / Math.PI));
+  if (S.form !== 'terrain') {
+    const side0 = Math.max(760, Math.min(R0, 1500) * 4.4);
+    return schematic({ width: side0, height: (side0 * GH) / GW, cs: side0 / GW, tl, R: Math.min(R0, 1500), Rfull: R0, cropped: false, popShown: S.pop, seed: S.seed, schematic: true, founded: S.founded, year: S.year }, S, rng);
+  }
+  const onPlanet = !!(W && town);
+  const invented = onPlanet ? null : inventedLandscape(S, rng.fork('ground'), noise, Math.min(R0, 1500));
+  // the planet's ways far past the window too: its roads draw the town out along them, and quarters keep clear of its lines
+  const farRoads = onPlanet && !quarter ? clipRoads(W, town, 60000, 60000).map((r) => ({ pts: r.pts.map(([x, y]) => [x - 30000, y - 30000]), cls: r.cls, name: r.label || 'Highway', label: r.label, link: r.link })) : [];
+  const footprint = quarter ? quarter.city : growFootprint({
+    area, roads: farRoads.filter((r) => r.cls < 3).map((r) => r.pts), noise: (x, y) => noise.fbm(x / 260 + 31, y / 260, 4.2, 3),
+    sample: onPlanet ? planetGround(W, town) : (x, y) => { const g = invented.at(x, y); return { z: g.z, water: g.water > 0, marsh: g.marsh }; },
+  });
+  // what falls in the window is drawn here; the rest of a great city in tiles
+  const ex = Math.min(WINDOW[0], Math.max(-footprint.box[0], footprint.box[2])), ey = Math.min(WINDOW[1], Math.max(-footprint.box[1], footprint.box[3]));
+  const within = quarter ? footprint.area : footprint.areaWithin(WINDOW[0], WINDOW[1]), cropped = footprint.area > within * 1.01;
+  const R = quarter ? quarter.radius : Math.max(60, Math.sqrt(within / Math.PI)), Rfull = quarter ? quarter.Rfull : Math.max(R, Math.sqrt(footprint.area / Math.PI));
   // the frame must also hold the big sites the town needs (a container port, a landing field, a runway) beside the built area
-  const siteExtent = S.form === 'terrain' ? Math.max(0, ...siteNeeds(S, ctx, tl).map((n) => n.extent)) : 0;
-  const width = clamp(Math.max(R * 4.4, siteExtent ? (R + siteExtent) * 3.1 : 0), 760, 100000), height = (width * GH) / GW, side = width / GW;
+  const siteExtent = quarter ? 0 : Math.max(0, ...siteNeeds(S, ctx, tl).map((n) => n.extent));
+  const width = quarter ? quarter.width : clamp(Math.max(ex * 2.7, ey * 4.05, siteExtent ? (R + siteExtent) * 3.1 : 0), 760, 100000), height = (width * GH) / GW;
+  // a quarter's hexes need not be finer than a lane
+  const side = quarter ? Math.max(width / GW, 6) : width / GW;
   const cx = width / 2, cy = height / 2;
-  const cropped = Rfull > R * 1.02;
+  const at = quarter?.at ?? [0, 0]; // the middle of the frame, metres east and south of the town
   const plan = {
-    width, height, cs: side, tl, R, Rfull, cropped, popShown: cropped ? Math.round(Math.PI * R * R * density) : S.pop,
-    seed: S.seed, schematic: S.form !== 'terrain', founded: S.founded, year: S.year,
+    width, height, cs: side, tl, R, Rfull, cropped, footprint, popShown: quarter ? quarter.people : cropped ? Math.round(S.pop * (within / footprint.area)) : S.pop,
+    seed: S.seed, schematic: false, founded: S.founded, year: S.year, farRoads,
   };
-  if (plan.schematic) return schematic(plan, S, rng);
   // the hex raster: the planet's own hexes under a planet town. `cs` is the side of a square with a hex's area.
-  const grid = W && town ? HexRaster.onPlanet(width, height, side, townVector(W, town), W.grid.R * 1000) : HexRaster.flat(width, height, side);
+  // (a quarter's are laid on the town's own tangent plane, so that it meets the centre and its neighbours exactly)
+  const grid = W && town && !quarter ? HexRaster.onPlanet(width, height, side, townVector(W, town), W.grid.R * 1000) : HexRaster.flat(width, height, side);
   const cs = grid.cs, N = grid.n;
   plan.grid = grid; plan.cs = cs;
 
   /* ---------- 1. ground ---------- */
   const elev = new Float32Array(N), water = new Uint8Array(N), marsh = new Uint8Array(N);
-  const ground = inventedGround(rng, S.site);
-  const relief = ground.relief;
-  const coastDir = S.site === 'Coastal' || S.site === 'Island' ? [rng.pick([-1, 1]), 0] : null;
-  const riverDir = S.site === 'River' || S.site === 'Valley' ? [Math.cos(rng.next() * Math.PI), Math.sin(rng.next() * Math.PI)] : null;
-  const riverWidth = S.site === 'River' ? clamp(R * 0.06, 10, 160) : 0;
-  const riverOffset = (rng.next() - 0.5) * R * 0.25, ph1 = rng.next() * 6.28, ph2 = rng.next() * 6.28;
-  if (W && town) plan.datum = groundFromSurface(W, town, { elev, water, marsh, grid });
+  if (onPlanet) plan.datum = groundFromSurface(W, town, { elev, water, marsh, grid, at, datum: quarter?.datum });
   else for (let i = 0; i < N; i++) {
-      const px = grid.x[i] - cx, py = grid.y[i] - cy;
-      const n1 = noise.fbm(px / (width * 0.35) + 3, py / (width * 0.35), 1.7, 3), n2 = noise.fbm(px / Math.max(R * 0.5, 160) + 9, py / Math.max(R * 0.5, 160), 5.1, 3);
-      const central = 1 - smoothstep(0, R * 1.2, Math.hypot(px, py)) * 0.5;
-      let z = ground.elev + ground.sx * px + ground.sy * py + (n1 * relief * 0.9 + n2 * relief * 0.22 * central);
-      if (coastDir) {
-        const d = px * coastDir[0] + py * coastDir[1];
-        const shore = R * (0.55 + 0.25 * noise.fbm(px / (R * 0.8) + 21, py / (R * 0.8), 3.3, 3));
-        z -= smoothstep(shore - R * 0.5, shore + R * 0.6, d) * 60 + Math.max(0, d - shore) * 0.05;
-        if (d > shore) { water[i] = 1; z = Math.min(z, -2 - (d - shore) * 0.03); } else if (d > shore - R * 0.08) z = Math.min(z, 3 + (shore - d) * 0.08);
-      }
-      if (riverDir && riverWidth > 0) {
-        const t = px * riverDir[0] + py * riverDir[1], across = -px * riverDir[1] + py * riverDir[0];
-        const meander = Math.sin(t / (R * 0.9) + ph1) * R * 0.18 + Math.sin(t / (R * 0.37) + ph2) * R * 0.05 + riverOffset;
-        const d = Math.abs(across - meander);
-        if (d < riverWidth / 2 + cs * 0.4) { water[i] = Math.max(water[i], 2); z = Math.min(z, -1); } else if (d < riverWidth * 2.5) z -= (1 - d / (riverWidth * 2.5)) * 6;
-      }
-      if (S.site === 'Marsh') {
-        if (noise.fbm(px / (R * 0.2) + 40, py / (R * 0.2), 2.2, 2) > 0.18 && !water[i]) marsh[i] = 1;
-        if (marsh[i] && noise.fbm(px / (R * 0.07) + 8, py / (R * 0.07), 7, 2) > 0.2) water[i] = 1;
-      }
-      elev[i] = z;
+    const g = invented.at(grid.x[i] - cx, grid.y[i] - cy, cs * 0.4);
+    elev[i] = g.z; water[i] = g.water; marsh[i] = g.marsh ? 1 : 0;
   }
-  Object.assign(plan, { elev, water, marsh, biome: W && town ? W.biome[town.cell] : ground.biome, naturalWater: water.slice() });
-  // the gradient of each hex: a least-squares plane through its neighbours
-  const slope = new Float32Array(N);
-  for (let i = 0; i < N; i++) {
-    let xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
-    for (let k = 0; k < 6; k++) {
-      const j = grid.nbr[i * 6 + k];
-      if (j < 0) continue;
-      const dx = grid.x[j] - grid.x[i], dy = grid.y[j] - grid.y[i], dz = elev[j] - elev[i];
-      xx += dx * dx; xy += dx * dy; yy += dy * dy; xz += dx * dz; yz += dy * dz;
-    }
-    const det = xx * yy - xy * xy;
-    if (det > 1e-9) slope[i] = Math.hypot((xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det);
-  }
+  Object.assign(plan, { elev, water, marsh, biome: onPlanet ? W.biome[town.cell] : invented.biome, naturalWater: water.slice() });
+  const slope = slopeOf(grid, elev);
   plan.slope = slope;
-  const buildableSlope = [0.45, 0.4, 0.34, 0.3, 0.28][tl];
+  const buildableSlope = BUILDABLE[tl];
 
   /* ---------- 2. the street network ---------- */
   const street = new Uint8Array(N), streets = [];
@@ -134,7 +162,7 @@ export function generatePlan(S, ctx) {
   const std = { high: standard('arterial', tl), street: standard('collector', tl), side: standard('local', tl), lane: standard('lane', tl) };
   const mainW = std.high.width;
   // railways and guideways have their own right of way: they are not streets, nothing fronts them and none branches off them
-  const clipped = W && town ? clipRoads(W, town, width, height) : [];
+  const clipped = quarter ? quarter.roads : W && town ? clipRoads(W, town, width, height) : [];
   const lines = clipped.filter((r) => r.cls >= 3);
   let roads = clipped.filter((r) => r.cls < 3);
   if (!roads.length) roads = inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R, avoid: lines.map((l) => headingFrom(plan.core, l)).filter(Boolean) });
@@ -142,12 +170,13 @@ export function generatePlan(S, ctx) {
   // sites that take real ground (ports on the shore, landing fields, runways, stations) are placed clear of those roads and
   // their precincts reserved, so the streets grow around them and never across them
   const exits = [...roads, ...lines].map((r) => headingFrom(plan.core, r)).filter(Boolean);
-  const { sites, reserved } = planSites(plan, S, { ctx, water, slope, elev, buildableSlope, rng: rng.fork('sites'), exits, roads: [...roads, ...lines], roadWidth: mainW });
+  const { sites, reserved } = quarter ? { sites: [], reserved: new Uint8Array(N) } : planSites(plan, S, { ctx, water, slope, elev, buildableSlope, rng: rng.fork('sites'), exits, roads: [...roads, ...lines], roadWidth: mainW });
   plan.sites = sites; plan.reserved = reserved;
   const isReserved = (px, py) => { const i = grid.at(px, py); return i >= 0 && reserved[i] > 0; };
 
-  const edgeR = (ang) => R * (1 + 0.32 * noise.fbm(Math.cos(ang) * 1.6 + 50, Math.sin(ang) * 1.6, 8.5, 3)); // the ragged edge of the built area
-  const inBuilt = (px, py) => { const dx = px - plan.core.x, dy = py - plan.core.y; return Math.hypot(dx, dy) < edgeR(Math.atan2(dy, dx)); };
+  const inBuilt = (px, py) => { const x = px - cx + at[0], y = py - cy + at[1]; return quarter ? quarter.inside(x, y) : Math.abs(x) <= WINDOW[0] && Math.abs(y) <= WINDOW[1] && footprint.contains(x, y); };
+  // the town's edge, for the street graph: the footprint's outline, held to the window (a quarter has its own)
+  const ring = quarter ? quarter.outline.map(([x, y]) => [x - at[0] + cx, y - at[1] + cy]) : footprint.outline().map(([x, y]) => [clamp(x, -WINDOW[0], WINDOW[0]) + cx, clamp(y, -WINDOW[1], WINDOW[1]) + cy]);
   const isWater = (px, py) => { const i = grid.at(px, py); return i < 0 || water[i] > 0; };
   const slopeHere = (px, py) => slope[grid.near(px, py)];
   const CELL = 48, laid = new Map();
@@ -218,7 +247,8 @@ export function generatePlan(S, ctx) {
   const nearStreet = (px, py, rad) => grid.within(px, py, rad + cs * 0.3, (j) => street[j] > 0 && !onRail[j]);
 
   const mains = roads.map((road, i) => {
-    const st = { id: streets.length, name: i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`, pts: road.pts, cls: 3, width: road.invented ? Math.max(5, mainW * (W ? 0.55 : 1)) : Math.max(standard(RURAL[road.cls], tl).width, road.cls >= 2 ? mainW : std.side.width), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented, link: road.link };
+    // a quarter's avenues and highways keep the names they have across the city
+    const st = { id: streets.length, name: road.name ?? (i === 0 ? 'High Street' : `${lang.name()} ${MAIN_WORDS[i % MAIN_WORDS.length]}`), pts: road.pts, cls: 3, width: road.invented ? Math.max(5, mainW * (W ? 0.55 : 1)) : Math.max(standard(RURAL[road.cls], tl).width, road.cls >= 2 ? mainW : std.side.width), built: S.founded, main: true, exit: i, label: road.label ?? '', planet: !road.invented, link: road.link };
     streets.push(st); rasterise(st.pts, 3, st.width);
     return st;
   });
@@ -242,7 +272,8 @@ export function generatePlan(S, ctx) {
   }
 
   // local streets grow off the roads, generation by generation
-  const planned = /Planned|Colonial|Military|Corporate/.test(S.origin ?? '') && tl >= 2 && rng.chance(0.75);
+  // an outpost is laid out as its patron's people laid it out
+  const planned = S.colony?.economy.dependsOnPatron ? /grid|zones|compact/.test(S.colony.layout) : /Planned|Colonial|Military|Corporate/.test(S.origin ?? '') && tl >= 2 && rng.chance(0.75);
   const sp0 = SPACING[tl] * (0.85 + 0.4 * (1 - S.wealth));
   const loose = tl <= 2 ? 1 : 0.15; // how far a side street strays from square to the one it leaves
   const grow = (from, heading, cls, maxLen, parent, built, through = false) => { // `through`: an avenue crosses what it meets
@@ -468,7 +499,7 @@ export function generatePlan(S, ctx) {
   let graph = null;
   if ((S.planMethod ?? 'graph') === 'graph') {
     try {
-      const g = graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, maxArea: (sp0 * 1.25) ** 2 * (S.tier >= 3 ? 1.3 : 1), tl, S, lang, edgeR, reserved });
+      const g = graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, maxArea: (sp0 * 1.25) ** 2 * (S.tier >= 3 ? 1.3 : 1), tl, S, lang, ring, reserved });
       // the graph must account for most of the ground the raster found to be buildable, or the town is too sparse for it;
       // the least it may cover is a quarter of its circle, counting only what of the town's ground is dry
       const rasterArea = blocks.reduce((a, b) => a + b.area, 0), graphArea = g ? g.blocks.reduce((a, b) => a + b.area, 0) : 0;
@@ -529,11 +560,13 @@ export function generatePlan(S, ctx) {
     const d = Math.hypot(b.cx - plan.core.x, b.cy - plan.core.y);
     let best = 0, bd = Infinity;
     seeds.forEach((sd, i) => { const dist = Math.hypot(b.cx - sd.x, b.cy - sd.y) / sd.weight; if (dist < bd) { bd = dist; best = i; } });
-    b.district = seeds[best].district;
+    b.district = quarter ? quarter.district : seeds[best].district;
     const dd = districts[b.district];
-    // when a block was built: nearer the core is older, and the town only reached its edge late
-    const t = clamp((d / (R * 1.1)) ** 0.85, 0, 1);
-    b.built = Math.min(S.year - 1, Math.round(S.founded + S.age * (0.02 + 0.93 * t) * (0.85 + 0.3 * rng.next())));
+    // when a block was built: nearer the core is older, and the town only reached its edge late (a quarter knows when the
+    // city's growth reached its ground)
+    const t = quarter ? 1 - quarter.centrality : clamp((d / (R * 1.1)) ** 0.85, 0, 1);
+    b.built = quarter ? Math.min(S.year - 1, Math.round(quarter.builtAt(b.cx - cx + at[0], b.cy - cy + at[1]) + (rng.next() - 0.5) * S.age * 0.06))
+      : Math.min(S.year - 1, Math.round(S.founded + S.age * (0.02 + 0.93 * t) * (0.85 + 0.3 * rng.next())));
     b.use = b === marketBlock ? 'market' : dd.use;
     b.wealth = clamp(dd.wealth + (rng.next() - 0.5) * 0.15, 0.02, 0.98);
     b.density = clamp(1.05 - t * 0.7 - (dd.type === 'Agricultural' ? 0.3 : 0), 0.15, 1);
@@ -556,7 +589,7 @@ export function generatePlan(S, ctx) {
   for (const s of sites) occ.add(s.buildings.flatMap((b) => b.parts));
   const index = StreetIndex.fromStreets(streets); // plots keep clear of the streets as they are drawn
   if (graph) plan.graphStats = { nodes: graph.nodes.length, edges: graph.edges.length, junctions: graph.junctions, faces: graph.faces.length };
-  const built = buildTown(plan, S, { blocks, streets, index, rng, tl, ctx, lang, slope, buildableSlope, sites, occ, blockId, graph: !!graph });
+  const built = buildTown(plan, S, { blocks, streets, index, rng, tl, ctx, lang, slope, buildableSlope, sites, occ, blockId, graph: !!graph, centrality: quarter?.centrality });
   plan.buildings = built.buildings; plan.lots = built.lots; plan.places = built.places;
   // each site's buildings join the town's, tagged with their site and the district they stand beside
   for (const s of sites) {
@@ -579,29 +612,40 @@ export function generatePlan(S, ctx) {
 
 /* ---------- ground ---------- */
 
-/** Invented ground for a settlement that has no simulated planet under it. */
-function inventedGround(rng, site) {
-  const rough = { Plain: 6, Marsh: 2, River: 10, Coastal: 12, Plateau: 12, Desert: 14, Ice: 14, Forest: 18, Island: 22, Valley: 40, Hill: 45, Crater: 50, Mountain: 110 }[site] ?? 15;
-  return { elev: 40 + rng.next() * 60, sx: (rng.next() - 0.5) * 0.04, sy: (rng.next() - 0.5) * 0.04, relief: rough * (0.7 + rng.next() * 0.6), biome: 7 };
+/** The gradient of each hex of a raster: a least-squares plane through its neighbours. */
+function slopeOf(grid, elev) {
+  const slope = new Float32Array(grid.n);
+  for (let i = 0; i < grid.n; i++) {
+    let xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
+    for (let k = 0; k < 6; k++) {
+      const j = grid.nbr[i * 6 + k];
+      if (j < 0) continue;
+      const dx = grid.x[j] - grid.x[i], dy = grid.y[j] - grid.y[i], dz = elev[j] - elev[i];
+      xx += dx * dx; xy += dx * dy; yy += dy * dy; xz += dx * dz; yz += dy * dz;
+    }
+    const det = xx * yy - xy * xy;
+    if (det > 1e-9) slope[i] = Math.hypot((xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det);
+  }
+  return slope;
 }
 
 /**
  * Sample the planet's surface into the plan's raster, 1:1: the frame is centred on the town's true position, x east, y south.
  * Heights are given above the local water level, which is returned.
  */
-function groundFromSurface(W, town, { elev, water, marsh, grid }) {
+function groundFromSurface(W, town, { elev, water, marsh, grid, at = [0, 0], datum: fixed }) {
   const surface = surfaceOf(W), cover = coverOf(W), centre = townVector(W, town), frame = tangentFrame(centre), tmp = {};
   const res = Math.max(2, grid.cs / 2), level = levelForKm((grid.cs * 4) / 1000, W.grid.R), levels = [];
   for (let i = 0; i < grid.n; i++) {
-    const p = surface.offset(centre, grid.x[i] - grid.width / 2, grid.height / 2 - grid.y[i], frame);
+    const p = surface.offset(centre, grid.x[i] - grid.width / 2 + at[0], grid.height / 2 - grid.y[i] - at[1], frame);
     const s = surface.natural(p, res, tmp); // a town is planned on the ground as nature left it, not on its own earthworks
     elev[i] = s.z;
     if (s.water && !(s.water === WATER.STREAM && s.flowWidth < grid.cs)) { water[i] = flowing(s.water) ? 2 : 1; if (!(i % 7)) levels.push(s.level); }
     else if (cover.classAt(level, p) === C.MARSH) marsh[i] = 1;
   }
   levels.sort((a, b) => a - b);
-  let datum = levels.length ? levels[levels.length >> 1] : Infinity;
-  if (!levels.length) { for (let i = 0; i < elev.length; i++) datum = Math.min(datum, elev[i]); datum -= 4; }
+  let datum = fixed ?? (levels.length ? levels[levels.length >> 1] : Infinity);
+  if (fixed === undefined && !levels.length) { for (let i = 0; i < elev.length; i++) datum = Math.min(datum, elev[i]); datum -= 4; }
   for (let i = 0; i < elev.length; i++) elev[i] = water[i] ? Math.min(elev[i] - datum, -0.5) : Math.max(elev[i] - datum, 0.3);
   return datum;
 }
@@ -635,8 +679,27 @@ function inventRoads({ plan, W, rng, grid, water, slope, tl, mainW, R, avoid = [
     const ty = hd[1] > 0 ? (height - 3 * grid.cs - core.y) / hd[1] : hd[1] < 0 ? (3 * grid.cs - core.y) / hd[1] : Infinity;
     const len = Math.min(far, tx, ty);
     const pts = route([core.x, core.y], [core.x + hd[0] * len, core.y + hd[1] * len]);
-    return pts && { pts, cls: 2, label: '', invented: true };
+    const dry = pts && untilOpenWater(pts, grid, water);
+    return dry && { pts: dry, cls: 2, label: '', invented: true };
   }).filter(Boolean);
+}
+
+/** The widest water a track nobody planned will bridge, metres. */
+const FORD = 60;
+
+/** A track as far as it goes before open water: it may cross a stream, never set out over a sea. Null if nothing is left. */
+function untilOpenWater(pts, grid, water) {
+  const out = [pts[0]];
+  let wet = 0, kept = 0, long = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], step = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(step / grid.cs));
+    for (let k = 1; k <= n; k++) wet = water[grid.near(lerp(ax, bx, k / n), lerp(ay, by, k / n))] ? wet + step / n : 0;
+    if (wet > FORD) break;
+    out.push(pts[i]);
+    long += step;
+    if (!wet) { kept = out.length; }
+  }
+  return kept > 1 && long > FORD ? out.slice(0, kept) : null;
 }
 
 /* ---------- search and geometry ---------- */
@@ -678,12 +741,13 @@ function nearestShore(grid, from, water, want, maxM) {
 }
 
 /** Build the street graph and its blocks; lanes cut across big blocks become streets of the graph too. */
-function graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, maxArea, tl, S, lang, edgeR, reserved }) {
+function graphBlocks(plan, streets, { rng, grid, water, slope, buildableSlope, maxArea, tl, S, lang, ring: edge, reserved }) {
   // the town's edge is a closed virtual street, so streets that run out to it bound blocks instead of leaving the ground open
-  const ring = { id: -1, pts: [], width: 0.6, cls: 0, virtual: true, built: S.founded };
-  for (let k = 0; k <= 96; k++) { const a = (k / 96) * Math.PI * 2, r = edgeR(a); ring.pts.push([plan.core.x + Math.cos(a) * r, plan.core.y + Math.sin(a) * r]); }
-  ring.pts[96] = ring.pts[0];
-  const { width, height } = plan, cs = grid.cs, graph = buildStreetGraph([...streets, ring], { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4), wet: (x, y) => { const i = grid.near(x, y); return water[i] > 0 || reserved[i] > 0; } }); // no end is moved into water or a precinct
+  const ring = { id: -1, pts: edge.length > 8 ? edge.slice() : [], width: 0.6, cls: 0, virtual: true, built: S.founded };
+  if (!ring.pts.length) for (let k = 0; k <= 24; k++) { const a = ((k % 24) / 24) * Math.PI * 2; ring.pts.push([plan.core.x + Math.cos(a) * plan.R, plan.core.y + Math.sin(a) * plan.R]); }
+  ring.pts[ring.pts.length - 1] = ring.pts[0];
+  const { width, height } = plan, cs = grid.cs, graph = buildStreetGraph([...streets, ring], { tolerance: Math.max(cs * 1.8, 5), bucket: Math.max(25, cs * 4), wet: (x, y) => { const i = grid.near(x, y); return water[i] > 0 || reserved[i] > 0; }, // no end is moved into water or a precinct
+    barred: (x, y) => (plan.sites ?? []).some((q) => nearRect(x, y, q.rect, 1)) }); // (its true outline: the hexes of a wide frame are coarser than a gate's setback)
   // ground that is water or a reserved precinct cannot take blocks
   const isWater = (x, y) => { const i = grid.at(x, y); return i < 0 || water[i] > 0 || reserved[i] > 0; };
   const slopeAt = (x, y) => slope[grid.near(x, y)];
@@ -840,7 +904,9 @@ function applyScars(plan, S, blocks, rng) {
       b.firstBuilt = b.firstBuilt ?? b.built;
       b.scar = { year: Math.round(e.year), kind };
       const recent = S.year - e.year < 6;
-      if (recent || rng.chance(0.22)) { b.ruined = true; b.built = S.year + 1; } // left empty (or still being cleared)
+      // left empty (or still being cleared): but never the greater part of a town's ground, for its people live somewhere
+      const standing = blocks.filter((x) => !x.open && !x.ruined).length - 1;
+      if ((recent || rng.chance(0.22)) && standing * 2 >= blocks.filter((x) => !x.open).length) { b.ruined = true; b.built = S.year + 1; }
       else b.built = Math.min(S.year - 1, Math.round(e.year + 3 + rng.next() * 17));
     }
     scars.push({ year: Math.round(e.year), kind, name: e.name, blocks: hit.map((b) => b.id) });
@@ -880,17 +946,18 @@ function buildWall(plan, blocks, mains, { cs, tl, S }) {
 function buildParcels(plan, { grid, rng, water, street, blockId, tl }) {
   const parcel = new Int16Array(grid.n).fill(-1), seeds = [];
   const farRing = plan.R * 1.15, n = clamp(Math.round(plan.R / 28), 10, 160), size = [260, 300, 340, 400, 420][tl];
+  const built = (x, y) => plan.footprint.contains(x - plan.width / 2, y - plan.height / 2); // fields lie outside the town
   for (let i = 0; i < n * 6 && seeds.length < n; i++) {
     const a = rng.next() * Math.PI * 2, d = lerp(farRing, Math.min(plan.width, plan.height) * 0.48, Math.sqrt(rng.next()));
     const x = plan.core.x + Math.cos(a) * d, y = plan.core.y + Math.sin(a) * d * 0.8;
-    if (x < 0 || y < 0 || x >= plan.width || y >= plan.height || water[grid.near(x, y)]) continue;
+    if (x < 0 || y < 0 || x >= plan.width || y >= plan.height || water[grid.near(x, y)] || built(x, y)) continue;
     if (seeds.some((s) => Math.hypot(s.x - x, s.y - y) < size * 0.6)) continue;
     seeds.push({ x, y, crop: rng.int(0, 3), angle: rng.next() * Math.PI });
   }
   for (let i = 0; i < grid.n; i++) {
       if (water[i] || street[i] || blockId[i] >= 0 || !grid.inFrame(i)) continue;
       const px = grid.x[i], py = grid.y[i];
-      if (Math.hypot(px - plan.core.x, py - plan.core.y) < farRing * 0.98) continue;
+      if (built(px, py)) continue;
       let best = -1, bd = size * 1.2;
       seeds.forEach((s, k) => { const d = Math.hypot(px - s.x, py - s.y); if (d < bd) { bd = d; best = k; } });
       parcel[i] = best;

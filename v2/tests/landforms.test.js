@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { FIXTURES, worldOf } from './helpers.js';
 import { HexSphereGrid } from '../src/kernel/hexgrid.js';
 import { paramsFromWorld, applyWorldRules } from '../src/world/params.js';
-import { generateWorld } from '../src/world/pipeline.js';
+import { worldFor } from './tools/worlds.mjs';
 import { runClimateFor } from '../src/world/climate-coarse.js';
 import { lapseRate } from '../src/world/climate.js';
 import { runErosion } from '../src/world/erosion.js';
@@ -20,7 +20,7 @@ test('a world records the works of its past, and its rocks differ in hardness', 
 test('freak geology raises table mountains and spires', async () => {
   const P = paramsFromWorld({ ...FIXTURES[0], seed: 'fx-freak', tags: ['Freak Geology'] });
   P.res = 6;
-  const W = await generateWorld(P, () => {});
+  const W = await worldFor(P);
   const kinds = new Set(W.landforms.map((f) => f.kind));
   assert.ok(kinds.has('table mountain') && kinds.has('spire'), [...kinds].join());
 });

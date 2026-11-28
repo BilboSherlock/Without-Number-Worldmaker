@@ -464,4 +464,3 @@ export function shape(plot) {
   return { parts: b.parts, yard: b.yard };
 }
 
-export const FORM_NAMES = Object.keys(FORMS);

@@ -25,7 +25,7 @@ function destination(W, from, townId, avoidEdge) {
 }
 
 /** Cut a segment to the rectangle (Liang–Barsky). Returns the parameter range inside, or null. */
-function clipSegment(p, q, x0, y0, x1, y1) {
+export function clipSegment(p, q, x0, y0, x1, y1) {
   let t0 = 0, t1 = 1;
   for (const [d, a, lo, hi] of [[q[0] - p[0], p[0], x0, x1], [q[1] - p[1], p[1], y0, y1]]) {
     if (Math.abs(d) < 1e-12) { if (a < lo || a > hi) return null; continue; }
@@ -59,7 +59,7 @@ export function clipRoads(W, town, width, height) {
       if (piece && piece.length > 1) {
         // name the road for where it leads: onward from whichever end of the edge is farther from this town
         const end = chord3(net.roadNodes[edge.a].p, c) > chord3(net.roadNodes[edge.b].p, c) ? edge.a : edge.b;
-        out.push({ pts: piece, cls: edge.cls, end, edge, link: { road: index, from: opened, to: closed } });
+        out.push({ pts: piece, cls: edge.cls, end, edge, link: { road: index, from: opened, to: closed }, ...(edge.station ? { name: 'Station Road' } : {}) });
       }
       piece = null;
     };
@@ -104,7 +104,7 @@ export function railHeadingAt(W, town) {
   const c = townVector(W, town), { east, north } = tangentFrame(c);
   for (const edge of net.roads) {
     if (edge.cls < 3) continue;
-    const atA = net.roadNodes[edge.a].city === town.id, atB = net.roadNodes[edge.b].city === town.id;
+    const atA = net.roadNodes[edge.a].station === town.id, atB = net.roadNodes[edge.b].station === town.id;
     if (!atA && !atB) continue;
     const n = edge.points.length / 3, v = pointOf(edge, atA ? Math.min(1, n - 1) : Math.max(0, n - 2));
     const d = [v[0] - c[0], v[1] - c[1], v[2] - c[2]];

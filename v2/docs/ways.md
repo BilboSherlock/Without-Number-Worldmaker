@@ -44,7 +44,8 @@ A railway or guideway keeps its own right of way. It is not a street: nothing fr
 - Planet roads are its edges and junctions.
 - A planned town is spliced in. Each of its main streets that is a planet road says which stretch of which road it is (`street.link`), so the planet edge is replaced by that very line, broken where streets meet it.
 - A town not yet planned is crossed on the planet road. Planning it later refines the graph without moving the way through.
-- Trains are boarded only at stations (in towns not yet planned, at the town). Each line is cut at its platform.
+- A town's railways meet at one **station**, set back along its greatest line (`network/roads.js`): no line runs into the middle. A road takes people from the station into town, and the station yard of the plan starts where the lines end.
+- Trains are boarded only at stations: in the graph each station's rails end on a platform reached on foot from its road.
 - Time: speeds by tech level from the standards (below). Journeys are chosen by the time that passes, nights included; the hours under way are told too. Climbing costs an hour for every 600 m on foot or by cart (Naismith's rule); fords delay only those.
 - A way is closed before the year it was built, and while it is broken.
 
@@ -86,10 +87,10 @@ Over the sweep's 148 towns the same rules leave 15 to 20% less street in towns a
 In rough order of what they would unlock:
 
 1. **No traffic loads the graph.** The trade towns record comes from the demand between them, not from journeys over these edges.
-2. **One corridor, one way.** A road link that shares a railway's line has no road beside the rails; inside a town it is rail only.
+2. **One corridor, one way.** A road link that shares a railway's line has no road beside the rails, except from a town's station into town.
 3. **Open-country routes are coarse.** They are chosen on hexes about 3.4 km across, then aligned. Where the ground is rough the engine cuts and tunnels; it does not yet lengthen the route into switchbacks.
 4. **Junctions are points.** Where planet roads meet there is no junction layout, and ways that cross do not know each other.
-5. **Beyond the central quarter** of a great city there are no streets.
+5. **Beyond the central quarter** of a great city, streets are made only as they are looked at, so journeys there follow the planet's roads.
 6. **Land does not answer back.** Embankments do not dam water, and roads do not move with erosion.
 7. A road shown in an early year has today's class.
 

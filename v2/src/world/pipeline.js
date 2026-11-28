@@ -19,6 +19,7 @@ import { runSociety } from './society.js';
 import { runTransport } from './transport.js';
 import { nameFeatures, perilousSites, worldStats } from './features.js';
 import { validateWorld } from './validate.js';
+import { runIndustry } from '../settlement/industry.js';
 import { BIOME } from '../data/earth.js';
 import { siteTowns } from '../surface/siting.js';
 import { applyWorldRules } from './params.js';
@@ -115,6 +116,9 @@ export async function generateWorld(P, progress = () => {}) {
   await step('Transport: roads, sea lanes, ports, air links', 0.97);
   safe('transport', () => runTransport(W, SP, rng.fork('transport')));
   stamp('transport');
+  // what each town lives by needs its trade, which the transport stage has just measured
+  safe('industry', () => runIndustry(W));
+  stamp('industry');
   W.timings.total = Math.round(performance.now() - t0);
   progress('Done', 1);
   return W;

@@ -2,6 +2,34 @@
  * Validation: invariants every finished world must satisfy, with repairs where a repair is safe. The result is attached to
  * the world as `W.validation` so the dossier can report what was fixed and what could not be.
  */
+import { MIN_VIABLE } from './history.js';
+
+/**
+ * The rules of docs/settlements.md that a finished history must keep. One copy: the dossier, the tests and
+ * `npm run doctor` all report from here.
+ * @returns {string[]} what is broken
+ */
+export function settlementFaults(W) {
+  const faults = [], towns = W.aliveCities ?? [];
+  if (!towns.length) return faults;
+  const small = towns.filter((c) => c.total < MIN_VIABLE);
+  if (small.length) faults.push(`${small.length} town(s) under ${MIN_VIABLE} people, e.g. ${small[0].name} with ${Math.round(small[0].total)}`);
+  const unfed = towns.filter((c) => !(c.capacity > 0));
+  if (unfed.length) faults.push(`${unfed.length} town(s) can hold nobody, e.g. ${unfed[0].name}`);
+  for (const p of (W.polities ?? []).filter((x) => x.alive)) {
+    const members = towns.filter((c) => c.polity === p.id);
+    if (!members.length) continue;
+    const seat = W.cities[p.capital], largest = Math.max(...members.map((c) => c.total));
+    if (!seat?.alive || seat.total < largest * 0.3) faults.push(`${p.name} is ruled from ${seat?.name ?? 'nowhere'} (${Math.round(seat?.total ?? 0)}) though a town of ${Math.round(largest)} is its largest`);
+  }
+  const port = towns.find((c) => c.id === W.starport), top = Math.max(...towns.map((c) => c.total));
+  if (!port) faults.push('no town has the starport'); else if (port.total * 5 < top) faults.push(`the starport, ${port.name} (${Math.round(port.total)}), is a backwater beside a town of ${Math.round(top)}`);
+  if (!W.collapsed && W.targetPop > 0) {
+    const sum = towns.reduce((a, c) => a + c.total, 0);
+    if (Math.abs(sum - W.targetPop) > Math.max(5, W.targetPop * 0.01)) faults.push(`towns hold ${Math.round(sum)} people of the world's ${W.targetPop}`);
+  }
+  return faults;
+}
 const FIELDS = ['elev', 'tempAnn', 'precipAnn', 'discharge', 'fertility', 'npp', 'habitability', 'pop'];
 
 export function validateWorld(W, P) {
@@ -46,5 +74,6 @@ export function validateWorld(W, P) {
   let ownerBad = 0;
   if (W.owner) for (let c = 0; c < N; c++) if (W.owner[c] >= (W.polities?.length ?? 0)) { W.owner[c] = -1; ownerBad++; }
   if (ownerBad) note('repair', `${ownerBad} cells claimed by unknown polities were released`);
+  for (const fault of settlementFaults(W)) note('issue', fault);
   W.validation = { ok: issues.length === 0, issues, repairs, errors: W.errors ?? [] };
 }

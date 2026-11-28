@@ -10,7 +10,7 @@ import { addressOf, neighboursOf } from '../src/kernel/hexgrid.js';
 import { generateSettlement } from '../src/settlement/generate.js';
 import { generatePlan } from '../src/settlement/plan.js';
 import { paramsFromWorld } from '../src/world/params.js';
-import { generateWorld } from '../src/world/pipeline.js';
+import { worldFor } from './tools/worlds.mjs';
 
 const base = FIXTURES[0];
 
@@ -59,7 +59,7 @@ test('nothing wild grows on a town\'s streets and roofs', async () => {
       if (!o) continue;
       const hit = townAt(surface, o.p);
       looked++;
-      if (hit && hit.kind !== TOWN.PARK) wild++;
+      if (hit && hit.kind !== TOWN.PARK && hit.kind !== TOWN.VERGE) wild++;
     }
   }
   assert.equal(wild, 0, `${wild} of ${looked} objects stand on built ground`);
@@ -85,7 +85,7 @@ test('the vault\'s record constrains the world and its towns', async () => {
   for (const gravity of ['Low', 'Heavy']) {
     const P = paramsFromWorld({ ...base, seed: 'grav', record: record({ gravity }) });
     P.res = 5;
-    const W = await generateWorld(P, () => {});
+    const W = await worldFor(P);
     let top = 0;
     for (const e of W.elev) top = Math.max(top, e);
     heights.push(top);

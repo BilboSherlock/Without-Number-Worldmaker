@@ -1,17 +1,24 @@
-import { test } from 'node:test';
+import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { paramsFromWorld } from '../src/world/params.js';
-import { generateWorld } from '../src/world/pipeline.js';
+import { worldFor, worldsFor } from './tools/worlds.mjs';
 import { generateSector } from '../src/sector/generate.js';
 import { SectorEconomy } from '../src/economy/market.js';
 
 const base = { seed: 'g1', name: 'g', atmosphere: 'breathable', temperature: 'temperate', biosphere: 'miscible', population: 'millions', tech: 4, tags: [] };
 const record = (extra) => ({ pop: 20e6, regions: 0, types: [], water: '', waterPct: null, ...extra });
 
+const paramsAt6 = (world) => { const P = paramsFromWorld(world); P.res = 6; return P; };
+const GOVERNED = [['Police State', 'Police state'], ['Tyranny', 'Autocracy'], ['Hivemind', 'Hivemind'], ['Unbraked AI', 'AI custodianship']];
+const GOVERNMENT = 'Syndacalist Federation';
+const NEEDED = [...GOVERNED.map(([tag]) => ({ ...base, tags: [tag] })), { ...base, record: record({ government: GOVERNMENT }) }, { ...base, tags: ['Civil War'], record: record({ government: GOVERNMENT }) }, { ...base, record: record({ regions: 12 }) }];
+
+// the worlds this file needs, made side by side the first time
+before(() => worldsFor(NEEDED.map(paramsAt6)));
+
 async function build(world) {
-  const P = paramsFromWorld(world);
-  P.res = 6;
-  const W = await generateWorld(P);
+  const P = paramsAt6(world);
+  const W = await worldFor(P);
   assert.deepEqual(W.errors, []);
   assert.ok(W.validation.ok, W.validation.issues.join('; '));
   return W;
@@ -19,7 +26,7 @@ async function build(world) {
 const rulers = (W) => W.polities.filter((p) => p.alive).sort((a, b) => b.pop - a.pop);
 
 test('a government tag names the leading power', async () => {
-  for (const [tag, government] of [['Police State', 'Police state'], ['Tyranny', 'Autocracy'], ['Hivemind', 'Hivemind'], ['Unbraked AI', 'AI custodianship']]) {
+  for (const [tag, government] of GOVERNED) {
     const W = await build({ ...base, tags: [tag] });
     assert.equal(rulers(W)[0].government, government, tag);
   }

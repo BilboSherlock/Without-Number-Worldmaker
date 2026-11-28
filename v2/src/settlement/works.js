@@ -123,7 +123,7 @@ function utilities(plan, S, rng, out) {
     const src = pick[def.key]();
     const start = nearestStreet(src.block.cx, src.block.cy);
     const reached = new Float64Array(grid.n).fill(Infinity), heap = new MinHeap(1024); // metres along the streets
-    if (start >= 0) { reached[start] = 0; heap.push(0, start); }
+    if (start >= 0 && def.maturity[clamp(tl, 0, 4)] > 0) { reached[start] = 0; heap.push(0, start); } // no grid, nobody served
     while (heap.length) {
       const c = heap.pop();
       if (heap.lastKey > reached[c] + 1e-9) continue;

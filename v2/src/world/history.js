@@ -3,28 +3,34 @@
  *
  * Every world was settled from outside by one landing (alien worlds excepted: their civilisation rose on its own). Planetfall
  * founds a first colony; its survey opens other charter colonies over the following decades, nearer and better sites first;
- * after that daughter colonies fill the land. Each settlement grows logistically toward the carrying capacity of its catchment
- * (habitability × density for the tech level) with offworld immigration early on. Roads and sea routes grow with the towns
+ * after that daughter colonies fill the land. Each settlement grows toward what it can hold (catchment.js: the farmland within
+ * reach, shared with its neighbours, and the work it offers) with offworld immigration early on; people leave a town that has
+ * more than it can hold, a little each year, for towns with room. Planetfall is run as an outpost (colony.js) and titles follow
+ * the people (docs/settlements.md). Roads and sea routes grow with the towns
  * (connections.js), and a town's place in that network changes what it can hold. Cultures drift apart with distance and time,
  * polities form, secede, merge and fight, and disasters from the hazard fields, plagues and collapse leave ruins.
  */
 import { workReach } from './commerce.js';
 import { harmOf } from './events.js';
 import { clamp, gauss, smoothstep, lerp } from '../kernel/math.js';
-import { HexSphereGrid } from '../kernel/hexgrid.js';
+
+/** Fewer people than this cannot carry a settlement on. */
+export const MIN_VIABLE = 25;
+/** The share of a town's farm people who live in it rather than out on the land, by tech level. */
+const VILLAGE = [0.3, 0.3, 0.35, 0.28, 0.2];
 import { Language } from '../kernel/lang.js';
-import { PURPOSES, PATRON_KINDS, GOVERNMENTS, governmentForm, DIVIDED_TAGS, RELIGIONS, WAR_CAUSES, COLLAPSE_CAUSES, FACILITY_RULES } from '../data/civ.js';
+import { GOVERNMENTS, governmentForm, DIVIDED_TAGS, RELIGIONS, WAR_CAUSES, COLLAPSE_CAUSES, FACILITY_RULES } from '../data/civ.js';
 import { rollDisasters } from './hazards.js';
 import { BIOME } from '../data/earth.js';
 import { POPULATION } from '../data/swn.js';
 import { populationTarget } from './params.js';
 import { siteAdvantage, effortBetween } from './advantage.js';
 import { Connections } from './connections.js';
+import { Catchments, offer, offTheLand } from './catchment.js';
+import { Colony, chooseLanding, foundingBrief } from './colony.js';
 
 const DENSITY = [3, 14, 55, 140, 260, 420]; // people per km² at habitability 1, by tech level
 export const density = (tl) => { const i = Math.floor(clamp(tl, 0, 5)), f = tl - i; return lerp(DENSITY[i], DENSITY[Math.min(5, i + 1)], clamp(f, 0, 1)); };
-/** Share of a catchment's people who live in the settlement proper, rising with technology and size. */
-export const urbanShare = (tl, total) => clamp(0.1 + 0.11 * tl + 0.045 * Math.log10(Math.max(total, 10)) - 0.1, 0.06, 0.88);
 
 /* ---------- habitability ---------- */
 
@@ -100,15 +106,6 @@ export function runHistory(W, P, rng, noise) {
   // the history is stepped some years at a time: what happens in a step happens somewhere within it, not all in its last year
   const within = (year, key, notBefore = -Infinity) => Math.max(notBefore, year - ((Math.imul(key + 1, 0x9e3779b1) ^ Math.imul(Math.round(year), 0x85ebca6b)) >>> 0) % dt);
 
-  /* --- the world's own scaffolding: coarse blocks for catchment assignment --- */
-  const coarse = new HexSphereGrid(Math.min(5, g.level), g.R), nb = coarse.N;
-  const bx = new Float32Array(nb), by = new Float32Array(nb), bz = new Float32Array(nb), bcap = new Float32Array(nb), bcell = new Int32Array(nb);
-  for (let c = 0; c < N; c++) bcap[coarse.cellAt(g.x[c], g.y[c], g.z[c])] += hab[c] * g.area[c];
-  for (let b = 0; b < nb; b++) {
-    bx[b] = coarse.x[b]; by[b] = coarse.y[b]; bz[b] = coarse.z[b];
-    bcell[b] = g.cellOfVec([bx[b], by[b], bz[b]]);
-  }
-
   /* --- candidate sites --- */
   const candScore = new Float32Array(N);
   const advantage = siteAdvantage(W, P);
@@ -134,7 +131,7 @@ export function runHistory(W, P, rng, noise) {
   if (!cands.length) { // a hostile world: settle the flattest, most fertile dry land there is
     let best = -1, bv = -1;
     for (let c = 0; c < N; c++) {
-      if (P.hasOceans && W.elev[c] <= 0) continue;
+      if ((P.hasOceans && W.elev[c] <= 0) || (W.lake?.[c] ?? -1) >= 0) continue; // a lake is as flat as ground gets
       const v = W.fertility[c] + (1 - Math.min(1, W.slope[c] * 20)) + hab[c] * 5;
       if (v > bv) { bv = v; best = c; }
     }
@@ -183,17 +180,25 @@ export function runHistory(W, P, rng, noise) {
     say(year, 'ruin', `${city.name} is abandoned (${cause}).`, { city: city.id });
   };
 
+  /** Give a town up and move its people to the nearest other; the last town standing stays. */
+  function abandon(c, year, cause) {
+    let best = null, bd = Infinity;
+    for (const o of cities) { if (o === c || !o.alive) continue; const km = g.gc(o.cell, c.cell); if (km < bd) { bd = km; best = o; } }
+    if (!best) return false;
+    best.total += c.total; c.total = 0;
+    kill(c, year, cause);
+    return true;
+  }
+
   /* --- the first landing --- */
   const rootCulture = newCulture(null, start, rootLang);
-  const patronName = `${rootLang.name()} ${rng.pick(PATRON_KINDS)}`;
-  const purpose = chooseDistinctPurpose(rng, W, P, depCells);
-  let landing = cands[0];
-  {
-    const top = cands.slice(0, 50).map((c) => ({ c, w: candScore[c] * (P.hasOceans && W.oceanDist[c] < 110 ? 1.6 : 1) * (W.slope[c] < 0.01 ? 1.3 : 0.6) * (0.6 + rng.next()) }));
-    landing = rng.weighted(top, 'w').c;
-  }
+  const brief = foundingBrief(rng.fork('outpost'), W, P, depCells);
+  const patronName = `${rootLang.name()} ${brief.patronWord}`, purpose = brief.reason;
+  const landing = chooseLanding(W, P, cands, candScore, brief, rng);
   const first = found(landing, start, alienWorld ? 'native' : 'planetfall', null, clamp(target * 0.02, 60, 3000), rootCulture);
-  first.roles.push(alienWorld ? 'oldest city' : 'planetfall colony', ...(alienWorld ? [] : ['starport']));
+  first.roles.push(alienWorld ? 'oldest city' : 'planetfall colony');
+  const colony = alienWorld ? null : new Colony({ town: first, year: start, people: first.total, brief, patron: patronName });
+  let port = first; // where ships set down
   const govt0 = alienWorld ? chooseGovernment(rng, 0.5, P) : GOVERNMENTS[0];
   newPolity([first.id], start, govt0);
   if (alienWorld) say(start, 'founding', `${first.name} rises among the first cities of the ${rootCulture.name} peoples.`, { city: first.id });
@@ -208,39 +213,45 @@ export function runHistory(W, P, rng, noise) {
   const queue = survey.map((x, i) => ({ ...x, t: start + (0.03 + 0.52 * (x.d / maxD) ** 0.8 + 0.05 * rng.next()) * hist * (0.7 + 0.6 * rng.next()) })).sort((a, b) => a.t - b.t);
   W.survey = { sites: surveyN, lastFounded: 0 };
 
-  /* --- block assignment --- */
-  const assign = (year) => {
-    const alive = cities.filter((c) => c.alive);
-    const K = new Map(alive.map((c) => [c.id, 0]));
-    const dens = density(techAt(year));
-    const nearest = new Int32Array(nb).fill(-1), dist = new Float32Array(nb);
-    for (let b = 0; b < nb; b++) {
-      if (bcap[b] <= 0) continue;
-      let best = -1, bd = -2;
-      for (const c of alive) {
-        const dp = bx[b] * g.x[c.cell] + by[b] * g.y[c.cell] + bz[b] * g.z[c.cell];
-        if (dp > bd) { bd = dp; best = c.id; }
-      }
-      nearest[b] = best; dist[b] = g.R * Math.acos(clamp(bd, -1, 1));
-    }
-    for (let b = 0; b < nb; b++) {
-      const id = nearest[b];
-      if (id < 0) continue;
-      const c = cities[id], reach = 140 + 95 * Math.sqrt(c.total / 2000);
-      K.set(id, K.get(id) + bcap[b] * dens * boost * gauss(dist[b], Math.min(950, reach) * 1.1));
-    }
-    for (const c of alive) K.set(c.id, K.get(c.id) * Math.max(0.5, 1 + 0.7 * advantage.score[c.cell]));
-    return K;
+  /* --- what each town can hold (catchment.js) --- */
+  const catchments = new Catchments(W, P), network = new Connections(W, P);
+  // calibrate density to the world's population class, so even a hostile world can hold what its profile says
+  let capSum = 0;
+  for (let b = 0; b < catchments.land.length; b++) capSum += catchments.land[b] * density(techAt(end));
+  const boost = clamp((target * 1.15) / Math.max(1, capSum), 0.2, 20000);
+  const deposits = (W.deposits ?? []).filter((d) => d.richness > 0.4);
+  const oreNear = (c) => deposits.reduce((s2, d) => { const km = g.gc(d.cell, c.cell); return km < 250 ? s2 + d.richness * (1 - km / 250) : s2; }, 0);
+  const ores = new Map();
+  const capacity = (year, alive) => {
+    const tech = techAt(year), dens = density(tech) * boost, land = catchments.shares(alive, tech), phi = offTheLand(tech);
+    const roads = new Map();
+    for (const l of network.links) if (l.mode === 'road') { roads.set(l.a, (roads.get(l.a) ?? 0) + 1); roads.set(l.b, (roads.get(l.b) ?? 0) + 1); }
+    const seats = new Set(polities.filter((p) => p.alive).map((p) => p.capital));
+    let all = 0, offers = 0;
+    const pull = alive.map((c, i) => {
+      if (!ores.has(c.id)) ores.set(c.id, oreNear(c));
+      all += land[i] * dens;
+      // agglomeration: work gathers where people already are, a little less than in proportion to them
+      const a = offer(c, { capital: seats.has(c.id), starport: c === port, coastal: c.coastal, roads: roads.get(c.id) ?? 0, river: (W.riverOrder?.[c.cell] ?? 0) > 0, ore: ores.get(c.id) }) * (c.total + 300) ** 0.75;
+      offers += a;
+      return a;
+    });
+    const hold = new Map(), jobs = new Map();
+    alive.forEach((c, i) => {
+      const farm = (1 - phi) * land[i] * dens, work = phi * all * (pull[i] / Math.max(1e-9, offers));
+      const worth = Math.max(0.5, 1 + 0.7 * advantage.score[c.cell]) * network.factor(c.id);
+      // its own ground always feeds some: no town can hold nothing
+      const own = Math.max(MIN_VIABLE * 4, 0.25 * hab[c.cell] * g.area[c.cell] * dens);
+      const k = Math.max(own, (farm + work) * worth);
+      hold.set(c.id, k);
+      jobs.set(c.id, work / Math.max(1e-9, farm + work));
+    });
+    return { hold, jobs };
   };
 
-  // calibrate carrying capacity to the world's population class, so even a hostile world can hold what its profile says
-  let capSum = 0;
-  for (let b = 0; b < nb; b++) capSum += bcap[b] * density(techAt(end));
-  const boost = clamp((target * 1.15) / Math.max(1, capSum), 0.2, 20000);
   const immTotal = alienWorld ? 0 : 0.6 * target;
   const innovation = P.fx?.goldRush ? 1.2 : 1;
-  let lastSecession = start, popNow = 0, lastKnownK = new Map();
-  const network = new Connections(W, P);
+  let lastSecession = start, lastKnownK = new Map();
   const every = Math.max(1, Math.round(20 / dt)); // the network is looked at again about every twenty years
   const works = (year) => (text, town) => say(year, 'road', text, { city: town.id });
   let step = 0;
@@ -258,27 +269,46 @@ export function runHistory(W, P, rng, noise) {
       W.survey.lastFounded = Math.round(year);
       say(year, 'founding', `${c.name} is chartered as a survey colony${c.coastal ? ' on the coast' : ''}.`, { city: c.id });
     }
-    const K = assign(year);
-    lastKnownK = K;
-    // growth with offworld immigration early on
     const alive = cities.filter((c) => c.alive);
     if (step % every === 0 && alive.length) {
       network.update(year, alive, tech, works(year));
       for (const c of alive) (c.curve ??= []).push([Math.round(year), c.total]);
     }
-    // what a town can reach shapes what it can hold
-    for (const c of alive) K.set(c.id, (K.get(c.id) ?? 0) * network.factor(c.id));
+    const { hold: K, jobs } = capacity(year, alive);
+    lastKnownK = K;
     network.repaired();
+    // growth with offworld immigration early on; those a town cannot hold go to towns that can
     const immYear = immTotal / hist * Math.exp(-3 * (year - start) / hist) * (3 / (1 - Math.exp(-3)));
     let weightSum = 0;
-    for (const c of alive) { c.capacity = K.get(c.id) ?? 0; weightSum += Math.max(0, c.capacity - c.total) / Math.max(1, c.capacity); }
+    for (const c of alive) {
+      c.capacity = (K.get(c.id) ?? 0) + (c === first && colony ? colony.support(year) : 0);
+      weightSum += Math.max(0, c.capacity - c.total) / Math.max(1, c.capacity);
+    }
+    const leaving = [];
     for (const c of alive) {
       const r = (alienWorld ? 0.011 : 0.024) * (0.7 + 0.1 * tech) * innovation;
-      const cap = Math.max(c.capacity, c.total * 0.25 + 10);
-      c.total += c.total * r * (1 - c.total / cap) * dt;
-      if (weightSum > 0 && immYear > 0) c.total += immYear * dt * (Math.max(0, c.capacity - c.total) / Math.max(1, c.capacity)) / weightSum;
-      c.total = Math.max(1, Math.min(c.total, cap * 1.05));
-      if (c.total > c.peak) { c.peak = c.total; c.peakYear = Math.round(year); }
+      if (c.total <= c.capacity) {
+        c.total += c.total * r * (1 - c.total / c.capacity) * dt;
+        if (weightSum > 0 && immYear > 0) c.total += immYear * dt * (Math.max(0, c.capacity - c.total) / Math.max(1, c.capacity)) / weightSum;
+      } else {
+        // no more than about one in seventy leaves in a year
+        const out = Math.min(c.total - c.capacity, c.total * (1 - Math.exp(-0.015 * dt)));
+        c.total -= out;
+        leaving.push([c, out]);
+      }
+    }
+    for (const [from, out] of leaving) {
+      const to = alive.map((c) => (c === from ? 0 : Math.max(0, c.capacity - c.total) / (1 + g.gc(from.cell, c.cell) / 500) ** 2));
+      const sum = to.reduce((a, b) => a + b, 0);
+      if (sum <= 0) { from.total += out; continue; } // nowhere has room: they stay and make do
+      alive.forEach((c, i) => { c.total += (out * to[i]) / sum; });
+    }
+    for (const c of alive) if (c.total > c.peak) { c.peak = c.total; c.peakYear = Math.round(year); }
+    colony?.step(year, dt, (K.get(first.id) ?? 0) * (1 - (jobs.get(first.id) ?? 0)), rng, (when, type, text) => say(when, type, text, { city: first.id }));
+    // a place too small to carry on is given up, and its people go to the nearest town
+    for (const c of alive) {
+      if (!c.alive || c.total >= MIN_VIABLE || year - c.founded < 40) continue;
+      if (abandon(c, within(year, c.id, c.founded), 'its people drifted away')) K.delete(c.id);
     }
     // daughter colonies from crowded cities
     if (alive.length < maxCities) {
@@ -321,6 +351,7 @@ export function runHistory(W, P, rng, noise) {
     }
     // disasters, plagues, tag-driven catastrophes
     for (const c of alive) {
+      if (!c.alive) continue;
       for (const d of rollDisasters(W, P, rng, c.cell, dt)) {
         const loss = d.severity * (tech >= 3 ? 0.08 : 0.16);
         c.total *= 1 - loss;
@@ -340,6 +371,30 @@ export function runHistory(W, P, rng, noise) {
       say(year, 'doom', 'The recurring catastrophe strikes the world again and the cities lose nearly half their people.', { towns: alive.map((c) => c.id), severity: 0.8 });
     }
     politics(year);
+    moveSeats(year);
+  }
+
+  /** A seat of government left far behind moves, and the starport goes where the people have gone. */
+  function moveSeats(year) {
+    for (const pol of polities) {
+      if (!pol.alive || year - pol.founded < 25) continue;
+      const members = cities.filter((c) => c.alive && c.polity === pol.id);
+      if (!members.length) continue;
+      const biggest = members.reduce((a, b) => (b.total > a.total ? b : a)), seat = cities[pol.capital];
+      if (seat?.alive && seat.polity === pol.id && seat.total >= biggest.total * 0.35) continue;
+      if (seat === biggest) continue;
+      pol.capital = biggest.id;
+      say(year, 'politics', `The seat of ${pol.name} moves${seat?.alive ? ` from ${seat.name}` : ''} to ${biggest.name}.`, { polity: pol.id, city: biggest.id });
+    }
+    const alive = cities.filter((c) => c.alive);
+    if (!alive.length) return;
+    const flat = alive.filter((c) => W.slope[c.cell] < 0.015);
+    const biggest = (flat.length ? flat : alive).reduce((a, b) => (b.total > a.total ? b : a));
+    if (!port.alive) { port = biggest; say(year, 'politics', `The ships now set down at ${port.name}.`, { city: port.id }); }
+    else if (techAt(year) >= 3 && year - start > 60 && biggest.total > port.total * 4) {
+      say(year, 'politics', `A new starport opens at ${biggest.name}, which has far outgrown ${port.name}.`, { city: biggest.id });
+      port = biggest;
+    }
   }
 
   /* --- polities: secession, merger and war --- */
@@ -467,6 +522,16 @@ export function runHistory(W, P, rng, noise) {
     say(end - 40, 'decline', P.doom ? 'The world is visibly failing; those who can leave are leaving.' : 'Falling numbers and falling hopes mark the last decades.');
   }
 
+  /* --- calibrate to the target population --- */
+  let total = survivors().reduce((s2, c) => s2 + c.total, 0);
+  const scale = failed || P.tomb || total <= 0 ? 1 : clamp(target / total, 1e-3, 1e3);
+  for (const c of cities) { c.total *= scale; c.peak *= scale; c.capacity *= scale; for (const point of c.curve ?? []) point[1] = Math.round(point[1] * scale); }
+  W.popScale = scale;
+  // a world of few people has few places: what the scaling leaves too small is folded into its neighbours
+  for (const c of survivors().sort((a, b) => a.total - b.total)) if (c.total < MIN_VIABLE) abandon(c, end - rng.int(1, 20), 'its people drifted away');
+  moveSeats(end);
+  total = survivors().reduce((s2, c) => s2 + c.total, 0);
+
   /* --- the network as it stands today --- */
   {
     const standing = survivors();
@@ -477,17 +542,20 @@ export function runHistory(W, P, rng, noise) {
     for (const c of standing) c.reach = network.access.get(c.id) ?? 0;
   }
 
-  /* --- calibrate to the target population --- */
-  let total = survivors().reduce((s2, c) => s2 + c.total, 0);
-  const scale = failed || P.tomb || total <= 0 ? 1 : clamp(target / total, 1e-3, 1e3);
-  for (const c of cities) { c.total *= scale; c.peak *= scale; c.capacity *= scale; for (const point of c.curve ?? []) point[1] = Math.round(point[1] * scale); }
-  total = survivors().reduce((s2, c) => s2 + c.total, 0);
-  W.popScale = scale;
-
   /* --- settle the final facts --- */
   const aliveCities = survivors().sort((a, b) => b.total - a.total);
   const tlNow = techAt(end);
-  for (const c of cities) { c.pop = c.alive ? Math.min(Math.max(1, Math.floor(c.total)), Math.max(40, Math.round(c.total * urbanShare(tlNow, c.total)))) : 0; }
+  // who of a town's country lives in the town itself: all who do not farm, and a share of those who do; a small place whole
+  const { jobs } = capacity(end, aliveCities);
+  const village = VILLAGE[Math.round(clamp(tlNow, 0, 4))];
+  for (const c of cities) {
+    if (!c.alive) { c.pop = 0; continue; }
+    const j = jobs.get(c.id) ?? 0, share = Math.max(j + (1 - j) * village, clamp((800 - c.total) / 600, 0, 1));
+    c.pop = Math.max(1, Math.min(Math.floor(c.total), Math.round(c.total * Math.min(1, share))));
+  }
+  if (port.alive) port.roles.push('starport');
+  W.starport = port.alive ? port.id : -1;
+  W.colony = colony ? colony.record(W, P, tlNow, cultures) : null;
   aliveCities.forEach((c, i) => { c.rank = i; });
   for (const c of aliveCities) c.advantages = advantage.why(c.cell).slice(0, 3);
   // the government the vault or a world tag names is the one in power today
@@ -561,22 +629,6 @@ export function runHistory(W, P, rng, noise) {
 function chooseGovernment(rng, tl, P) {
   const options = GOVERNMENTS.filter((g2) => g2.w > 0 && g2.tl <= Math.ceil(tl)).map((g2) => ({ ...g2, w: g2.w * (P.government && g2.n.toLowerCase().includes(String(P.government).toLowerCase().split(' ')[0]) ? 8 : 1) }));
   return pickW(rng, options.length ? options : GOVERNMENTS.filter((g2) => g2.w > 0));
-}
-
-function chooseDistinctPurpose(rng, W, P, depCells) {
-  const options = PURPOSES.map((p) => {
-    let w = p.w;
-    if (p.needs === 'deposits' && depCells.size > 8) w *= 1.8;
-    if (p.needs === 'fertile' && P.biosphere !== 'none' && P.breathable) w *= 1.5;
-    if (p.needs === 'remote') w *= P.breathable ? 1 : 0.5;
-    if (!P.breathable && p.id === 'farm') w *= 0.25;
-    if (P.tags?.includes('Heavy Mining') && (p.id === 'mine' || p.id === 'corp')) w *= 3;
-    if (P.tags?.includes('Prison Planet') && p.id === 'prison') w *= 20;
-    if (P.tags?.includes('Pilgrimage Site') && p.id === 'faith') w *= 8;
-    if (P.tags?.includes('Theocracy') && p.id === 'faith') w *= 6;
-    return { ...p, w };
-  });
-  return pickW(rng, options);
 }
 
 /** City roles from place and circumstance. Transport adds port and junction roles later. */

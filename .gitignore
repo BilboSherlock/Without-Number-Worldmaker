@@ -4,3 +4,5 @@ node_modules/
 *.log
 .claude/settings.local.json
 .claude/worktrees/
+# shortcuts to your own rulebooks
+sources/

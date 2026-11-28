@@ -6,7 +6,8 @@
  * Profiles: SWN planetary settlement, Distant Lights frontier outpost, WWN regional community, CWN urban city, or a hybrid of
  * modules. Population bands, capacities and coefficients are application estimates, not Without Number rules.
  */
-import { planetIndustries } from './industry.js';
+import { RULES, REASONS } from '../data/outpost.js';
+import { townIndustries } from './industry.js';
 import { touches, harmOf } from '../world/events.js';
 import { Rng } from '../kernel/rng.js';
 import { Language } from '../kernel/lang.js';
@@ -15,8 +16,7 @@ import * as D from '../data/settlement.data.js';
 import { byKey, TAGS, ATMOSPHERE } from '../data/swn.js';
 import { WWN } from '../world/wwn.js';
 
-export const PROFILES = D.PROFILES;
-export const CLASSES = D.CLASSES;
+const CLASSES = D.CLASSES;
 export { D as TABLES };
 
 /* ---------- themes: how a tag pushes the rest of the generator ---------- */
@@ -87,7 +87,12 @@ export function generateSettlement(input) {
 
   /* ----- profile ----- */
   const rp = R('profile');
+  // the planetfall colony of this world, if this town is it
+  const colony = W?.colony && town && W.colony.town === town.id ? W.colony : null;
+  if (colony) S.colony = colony;
+  const outpost = colony && (colony.economy.dependsOnPatron || town.pop < 5000); // still an outpost, not yet a town like others
   const autoProfile = () => {
+    if (outpost) return 'Distant Lights';
     if (['failed', 'outpost'].includes(world.population) || (sealed && (town?.pop ?? 1e5) < 20000)) return 'Distant Lights';
     if (tl <= 1) return 'WWN';
     if (tl >= 4 && (town?.pop ?? 0) > 150000) return 'CWN';
@@ -161,6 +166,7 @@ export function generateSettlement(input) {
   const themes = new Set();
   for (const t of tags) { const fx = D.WORLD_TAG_FX[t]; if (fx) fx.th?.forEach((x) => themes.add(x)); }
   const siteFactors = { Coastal: { coast: 2, route: 1 }, River: { water: 2, route: 1.3 }, Hill: { defence: 2 }, Mountain: { defence: 2, resource: 1.5 }, Desert: { resource: 1 }, Marsh: { food: 0.5 }, Plain: { food: 2, route: 1 }, Valley: { shelter: 2, food: 1.5 }, Forest: { resource: 1 } }[site] ?? {};
+  // the planetfall town was founded for what its patron sent it to do
   const founding = take('foundingReason', () => pickWeighted(rf, D.FOUNDING, (f) => {
     let w = weightOf(f.w, code);
     for (const [k, v] of Object.entries(f.site)) w *= 1 + (siteFactors[k] ? 0.4 * siteFactors[k] * v : 0);
@@ -171,12 +177,12 @@ export function generateSettlement(input) {
     if (town?.roles?.includes('capital') && f.n === 'Political administration') w *= 6;
     if (town?.roles?.includes('pilgrimage centre') && f.n === 'Pilgrimage') w *= 8;
     return w;
-  }).n);
+  }).n, colony ? REASONS.find((r) => r.id === colony.purposeId)?.founding : undefined);
   const F = D.FOUNDING.find((f) => f.n === founding) ?? D.FOUNDING[0];
   const resourceName = (W && town ? (W.deposits.filter((d) => W.grid.gc(d.cell, town.cell) < 400).sort((a, b) => b.richness - a.richness)[0]?.name?.toLowerCase()) : null) ?? rf.pick(['ore', 'rare metals', 'fuel', 'timber', 'salt', 'water ice', 'minerals']);
   S.purpose = fill(F.purpose, { resource: resourceName, feature: rf.pick(['the old ruin', 'the strange geology', 'the local life', 'an anomaly in the ice']), threat: rf.pick(['raiders', 'a hostile state', 'the plague', 'the patron’s enemies']), ruin: 'the ruins', facility: 'the old depot' });
   S.src.purpose = 'derived';
-  take('origin', () => rf.pick(F.origin));
+  take('origin', () => rf.pick(F.origin), colony ? 'Colonial' : undefined);
   S.patron = W?.patron?.name ?? '';
 
   /* ----- government and power ----- */
@@ -189,7 +195,7 @@ export function generateSettlement(input) {
     if (hasTag('Megacorps') && /Corporate/.test(g.n)) w *= 6;
     if (hasTag('Warlords') && /Military|Clan/.test(g.n)) w *= 4;
     return w;
-  }).n, polity ? govFromPolity(polity.like ?? polity.government) : undefined);
+  }).n, outpost ? RULES.find((r) => r.id === colony.rule).town : polity ? govFromPolity(polity.like ?? polity.government) : undefined); // an outpost keeps its own rule
   const G = D.GOVERNMENTS.find((g) => g.n === govt) ?? D.GOVERNMENTS[0];
   set('leaderTitle', rg.pick(G.titles), 'derived');
   S.legitimacy = rg.pick(D.LEGITIMACY); S.enforcement = G.enforce;
@@ -198,7 +204,8 @@ export function generateSettlement(input) {
 
   /* ----- mood and status ----- */
   const rm = R('mood');
-  if (mod.mood) take('mood', () => rm.pick(D.MOODS).n); else S.mood = '';
+  if (outpost) take('mood', () => colony.mood);
+  else if (mod.mood) take('mood', () => rm.pick(D.MOODS).n); else S.mood = '';
   take('status', () => rm.pick(['Active', 'Active', 'Active', 'Growing', 'Stable', 'Stable', 'Declining']), town ? (town.alive === false ? 'Abandoned' : 'Active') : undefined);
 
   /* ----- economy ----- */
@@ -212,8 +219,8 @@ export function generateSettlement(input) {
   if (town?.roles?.includes('major port')) wanted.add('Port services');
   let industries;
   if (W && town) {
-    // on a planet a town lives by what its country and its roads give it
-    industries = planetIndustries({ W, town, world, tl, pop: S.pop, count: clamp(1 + S.tier, 2, 5), sealed, favoured: wanted, rng: re, pool: indPool });
+    // on a planet a town lives by what the world says it does (settlement/industry.js), the same the sector market counts
+    industries = townIndustries(W, town, world);
     S.industryWhy = Object.fromEntries(industries.map((i) => [i.n, i.why]));
   } else {
     industries = [...wanted].map((n) => D.INDUSTRIES.find((i) => i.n === n)).filter((i) => i && tl >= i.tl[0]);
@@ -253,6 +260,14 @@ export function generateSettlement(input) {
   if (site === 'Coastal' || site === 'Island') facKeys.add('docks');
   if (tags.some((t) => D.WORLD_TAG_FX[t]?.fac)) tags.forEach((t) => { const f = D.WORLD_TAG_FX[t]?.fac; if (f) facKeys.add(f); });
   if (S.pop < 150) ['market', 'temple', 'school', 'hospital', 'court', 'barracks', 'emergency', 'warehouse', 'depot', 'watch'].forEach((f) => facKeys.delete(f));
+  // an outpost has the facilities its works list, whatever its size
+  if (outpost) {
+    const kinds = { residences: 'housing', habBasic: 'housing', habBarracks: 'barracks', microGreenhouse: 'farms', hydroponic: 'farms', roboticFarm: 'farms', commCenter: 'comms', clinic: 'clinic',
+      hospital: 'hospital', extractionMinor: 'mine', extractionMajor: 'mine', processorMinor: 'factory', processorMajor: 'factory', armoury: 'armoury', fusionSmall: 'power', fusionLarge: 'power' };
+    facKeys.add('housing'); facKeys.add('water'); facKeys.add('warehouse');
+    for (const f of (colony.works ?? colony.landing).facilities) if (kinds[f.key]) facKeys.add(kinds[f.key]);
+    ({ faith: ['temple'], depot: ['depot', 'fuel'], dig: ['lab'], blacksite: ['lab', 'watch'], garrison: ['barracks', 'watch'], prison: ['watch'], resort: ['inn'] }[colony.purposeId] ?? []).forEach((f) => facKeys.add(f));
+  }
   S.facilities = [...facKeys].filter((k) => D.FACILITIES[k]).map((key) => {
     const [category, , purpose, critical] = D.FACILITIES[key];
     const age = rfac.next();
@@ -412,7 +427,7 @@ function history(S, input, r, ctx) {
   // a planet town's wars and disasters are the world's own, and only those
   const onPlanet = !!(town && W);
   const planetEvents = onPlanet ? (W.history ?? []).filter((e) => e.type !== 'founding' && touches(e, town.id)) : [];
-  const kindOf = { road: 'economic', disaster: 'disaster', plague: 'disaster', war: 'conflict', secession: 'political', merger: 'political', independence: 'political', conquest: 'conflict', culture: 'social', doom: 'disaster' };
+  const kindOf = { road: 'economic', disaster: 'disaster', plague: 'disaster', war: 'conflict', secession: 'political', merger: 'political', independence: 'political', conquest: 'conflict', culture: 'social', doom: 'disaster', colony: 'social', politics: 'political' };
   for (const e of planetEvents) events.push({ year: e.year, name: e.text, cat: kindOf[e.type] ?? 'social', source: 'planet', cause: e.hazard ?? '', harm: harmOf(e), severity: e.severity ?? null });
   if (mode === 'None' || age < 3) { S.events = events; S.popCurve = [[S.founded, Math.round(state.pop)], [year, S.pop]]; S.trend = 'Stable'; S.src.events = 'generated'; return; }
   const ev = D.EVENTS.filter((e) => !(onPlanet && (e.cat === 'disaster' || e.cat === 'conflict')) && !(e.need === 'extraction' && !S.industries.some((i) => /ex|mine|ore/i.test(i))) && !(e.need === 'corporate' && !themes.has('corporate')) && !(e.need === 'seismic' && !themes.has('environment')));

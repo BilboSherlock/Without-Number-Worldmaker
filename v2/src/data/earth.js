@@ -28,7 +28,6 @@ export const BIOMES = [
   { id: 23, name: 'Lake', color: '#3b78b0', veg: 0 },
 ];
 export const BIOME = Object.fromEntries(BIOMES.map((b) => [b.name, b.id]));
-export const isForest = (id) => !!BIOMES[id]?.forest;
 
 /** Köppen–Geiger classes; index = code stored per cell. */
 export const KOPPEN = [

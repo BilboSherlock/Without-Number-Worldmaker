@@ -32,7 +32,6 @@ export function append(el, children) {
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function clear(el, ...children) { el.replaceChildren(); append(el, children); return el; }
-export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** Definition list from [label, value] pairs (null values are skipped). */
 export function kv(pairs) {
@@ -101,13 +100,5 @@ export function setProgress(frac, label) {
 }
 
 export const status = (text) => { const el = $('#statusText'); if (el) el.textContent = text; };
-
-/** Count a displayed number up to its value (instant when motion is off). */
-export function countUp(el, to, fmt = (v) => Math.round(v).toLocaleString('en')) {
-  if (document.body.classList.contains('nomotion') || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt(to); return; }
-  const t0 = performance.now(), dur = 600;
-  const tick = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = fmt(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(tick); else el.textContent = fmt(to); };
-  requestAnimationFrame(tick);
-}
 
 export const debounce = (fn, ms = 120) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };

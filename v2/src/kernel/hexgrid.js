@@ -498,8 +498,6 @@ export class HexSphereGrid {
   }
 }
 
-/** Degrees helpers for display. */
-export const latDeg = (rad) => rad / DEG;
 export function fmtLatLon(lat, lon) {
   const la = Math.abs(lat / DEG).toFixed(2), lo = Math.abs(lon / DEG).toFixed(2);
   return `${la}°${lat >= 0 ? 'N' : 'S'} ${lo}°${lon >= 0 ? 'E' : 'W'}`;

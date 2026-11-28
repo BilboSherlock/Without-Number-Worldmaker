@@ -19,6 +19,7 @@ import { Noise } from '../kernel/noise.js';
 import { Rng } from '../kernel/rng.js';
 import { hashInt, unit, saltOf, riverWidth, channelWidth, pointOf } from '../network/geometry.js';
 import { Drainage, warpOf } from './drainage.js';
+import { onGround } from './footprint.js';
 import { Courses, centreOf, courseDistance, shapeByCourse, deltaHeight, STREAM_FLOW, BROOK_FLOW, VALLEY_REACH, reachOf } from './water.js';
 import { volcanoes, volcanoHeight, duneCountry, duneHeight, DUNES_FROM } from './landforms.js';
 import { tangentFrame, addressOf, neighboursOf, vecToLl } from '../kernel/hexgrid.js';
@@ -28,7 +29,6 @@ export const WATER = { NONE: 0, SEA: 1, LAKE: 2, RIVER: 3, STREAM: 4 };
 /** Is a point in running water? */
 export const flowing = (water) => water === WATER.RIVER || water === WATER.STREAM;
 
-export { hashInt, unit };
 
 /**
  * Courses read the warp without its finest bends, which would crumple a channel wider than they are; their floodplains
@@ -364,7 +364,7 @@ export class Surface {
       const q = placed.toPlan(p);
       if (q && placed.at(q[0], q[1])) return; // within a town the road is a street, laid on the town's own ground
     }
-    if (this.cleared?.some((c) => p[0] * c.p[0] + p[1] * c.p[1] + p[2] * c.p[2] > c.cos)) return;
+    if (this.cleared?.some((c) => onGround(c, p, this.Rm))) return;
     const hit = this.nearestLine('road', p, 60, res);
     if (!hit || hit.seg.za === undefined || hit.seg.ferry) return;
     const { seg, t, d } = hit, half = seg.wa / 2 + 0.5, z = lerp(seg.za, seg.zb, t);

@@ -14,7 +14,8 @@
 import { addressOf, latticeVec, neighboursOf, tangentFrame, spacingKm, MAX_LEVEL } from '../kernel/hexgrid.js';
 import { clamp } from '../kernel/math.js';
 import { BIOMES, BIOME } from '../data/earth.js';
-import { surfaceOf, hashInt, unit, WATER, flowing } from './field.js';
+import { surfaceOf, WATER, flowing } from './field.js';
+import { hashInt, unit } from '../network/geometry.js';
 import { solve } from './wfc.js';
 import { townAt, TOWN } from './towns.js';
 
@@ -249,9 +250,9 @@ export class Cover {
     }
     const s = this.surface.sample(own.p, 4, this.tmp);
     if (s.water || s.riverDist < s.riverWidth / 2 + own.radius) return null;
-    // nothing wild stands on a town's streets, roofs, yards or fields; its open ground may keep its trees
+    // nothing wild stands on a town's streets, roofs, yards or fields; its open and back land may keep its trees
     const built = townAt(this.surface, own.p);
-    if (built && built.kind !== TOWN.PARK) return null;
+    if (built && built.kind !== TOWN.PARK && built.kind !== TOWN.VERGE) return null;
     const road = this.surface.nearestLine('road', own.p, 12 + own.radius, 4);
     return road && road.d < road.seg.wa / 2 + own.radius ? null : own;
   }

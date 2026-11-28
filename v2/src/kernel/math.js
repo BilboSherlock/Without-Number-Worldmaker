@@ -5,14 +5,12 @@ export const TAU = Math.PI * 2;
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
-export const unlerp = (a, b, v) => (b === a ? 0 : (v - a) / (b - a));
 export const smoothstep = (e0, e1, x) => {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
 };
 export const gauss = (x, w) => Math.exp(-(x * x) / (w * w));
 export const wrapLon = (lon) => lon - Math.floor((lon + Math.PI) / TAU) * TAU;
-export const mod = (n, m) => ((n % m) + m) % m;
 export const sum = (arr) => arr.reduce((a, b) => a + b, 0);
 export const mean = (arr) => (arr.length ? sum(arr) / arr.length : 0);
 
@@ -32,18 +30,6 @@ export function valueNoise(x, y, seed = 0) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-/** Fractal sum of value noise, normalised to roughly [0, 1). */
-export function fbm2(x, y, octaves = 4, seed = 0) {
-  let amp = 0.5, freq = 1, total = 0, norm = 0;
-  for (let o = 0; o < octaves; o++) {
-    total += amp * valueNoise(x * freq, y * freq, seed + o * 17);
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.03;
-  }
-  return total / norm;
-}
-
 /** Format a number with thousands separators. */
 export const fmtInt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
@@ -58,11 +44,6 @@ export function fmtCompact(n) {
   return String(Math.round(n));
 }
 
-export const fmtCredits = (n) => `${fmtInt(n)} cr`;
-
-export const titleCase = (s) => String(s).replace(/\b\w/g, (c) => c.toUpperCase());
-export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-
 const ROMAN = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
 export function roman(n) {
   let out = '';
@@ -72,7 +53,6 @@ export function roman(n) {
 
 /** Stable 3-vector helpers (plain arrays; hot loops inline their own arithmetic). */
 export const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const norm3 = (a) => {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];

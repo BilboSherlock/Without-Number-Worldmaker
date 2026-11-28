@@ -10,8 +10,8 @@ export const HOUSEHOLD = [5.2, 4.8, 4.4, 2.8, 2.3];
 
 /** Which rank each of the settlement's social groups falls in. */
 const RANK_OF = [
-  [/elite|old famil|founding/i, 'elite'], [/merchant|official|professional|specialist/i, 'middle'], [/craft|later settler|contractor|staff/i, 'craft'],
-  [/migrant|poor|servant|dependent house|informal/i, 'poor'], [/labour|worker|dependant/i, 'labour'], [/clergy|religious/i, 'clergy'],
+  [/elite|old famil|founding|executive/i, 'elite'], [/merchant|official|professional|specialist|employee/i, 'middle'], [/craft|later settler|contractor|staff/i, 'craft'],
+  [/migrant|poor|servant|dependent house|informal|unregistered/i, 'poor'], [/labour|worker|dependant/i, 'labour'], [/clergy|religious/i, 'clergy'],
   [/farm/i, 'farm'], [/transient|visitor|trader/i, 'transient'], [/security|soldier|military/i, 'military'],
 ];
 export const RANK_WEALTH = { elite: 4, middle: 3, craft: 2, clergy: 2, farm: 1.5, labour: 1, military: 1.5, poor: 0 };

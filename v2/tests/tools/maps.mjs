@@ -4,7 +4,7 @@
  * two of the test worlds. Not part of `npm test`.
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { deflateSync, crc32 } from 'node:zlib';
+import { png } from './png.mjs';
 import { join, basename } from 'node:path';
 import { FIXTURES } from '../helpers.js';
 import { generateWorld } from '../../src/world/pipeline.js';
@@ -19,19 +19,6 @@ function colour(h) {
   while (i < STOPS.length - 1 && h > STOPS[i][0]) i++;
   const a = STOPS[i - 1], b = STOPS[i], t = Math.min(1, Math.max(0, (h - a[0]) / (b[0] - a[0])));
   return [1, 2, 3].map((k) => a[k] + (b[k] - a[k]) * t);
-}
-
-function png(rgb) {
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), tail = Buffer.alloc(4);
-    head.writeUInt32BE(data.length); tail.writeUInt32BE(crc32(body) >>> 0);
-    return Buffer.concat([head, body, tail]);
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(WIDTH, 0); header.writeUInt32BE(HEIGHT, 4); header[8] = 8; header[9] = 2;
-  const rows = Buffer.alloc((WIDTH * 3 + 1) * HEIGHT);
-  for (let y = 0; y < HEIGHT; y++) rgb.copy(rows, y * (WIDTH * 3 + 1) + 1, y * WIDTH * 3, (y + 1) * WIDTH * 3);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** The world's own heights, interpolated between its cells: what the simulation holds, with no added detail. */
@@ -54,7 +41,7 @@ function draw(W) {
       colour(h).forEach((c, k) => { rgb[i * 3 + k] = Math.min(255, c * shade); });
     }
   }
-  return png(rgb);
+  return png(rgb, WIDTH, HEIGHT);
 }
 
 const [out = 'maps', ...files] = process.argv.slice(2);

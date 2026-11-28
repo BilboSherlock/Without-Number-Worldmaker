@@ -12,7 +12,7 @@ import { BIOMES } from '../data/earth.js';
 import { fmtInt, DEG } from '../kernel/math.js';
 import { fmtLatLon, formatAddress, parseAddress, addressVec, llToVec } from '../kernel/hexgrid.js';
 import { townPosition } from '../surface/siting.js';
-import { openSettlementForTown, townEntry, buildTown, inspectTownPart } from './settlement-view.js';
+import { openSettlementForTown, townEntry, makeTown, inspectTownPart, cityArea } from './settlement-view.js';
 import { FILLS } from '../render/town-paint.js';
 
 let map, layerSel, monthSel, monthLbl, yearSel, yearLbl, empty, legend, tip, inspEl, hoverCell = '', pinned = null;
@@ -70,7 +70,7 @@ export function initWorldView() {
     if (!W || !town) return;
     if (map.W !== W) onSelect();
     map.projection = 'flat'; map.resize();
-    const entry = buildTown(worldId, townId), [lat, lon] = townPosition(W, town);
+    const entry = makeTown(worldId, townId), [lat, lon] = townPosition(W, town);
     // frame the built town: about two and a half times its radius across the view
     const mpp = (2.6 * (entry?.plan?.R ?? 800)) / Math.max(200, map.canvas.height), R = W.grid.R * 1000;
     map.goToPoint(lat, lon, (R * Math.cos(lat) * Math.PI * 2) / (mpp * map.canvas.width));
@@ -90,7 +90,7 @@ function getTown(id, mayBuild = true) {
   if (!mayBuild || planPending.has(key) || planFailed.get(W)?.has(id)) return null;
   planPending.add(key);
   setTimeout(() => {
-    try { buildTown(app.worldId, id); } catch (e) { console.warn('town plan failed', e); (planFailed.get(W) ?? planFailed.set(W, new Set()).get(W)).add(id); }
+    try { makeTown(app.worldId, id); } catch (e) { console.warn('town plan failed', e); (planFailed.get(W) ?? planFailed.set(W, new Set()).get(W)).add(id); }
     planPending.delete(key); map.invalidate();
   }, 0);
   return null;
@@ -107,7 +107,7 @@ function showTownPanel(drawn) {
   if (!placed) return;
   const S = placed.S, style = map.townStyle;
   const toggle = (k, name) => h('label', { class: 'check', style: { margin: '0 0 3px' } }, h('input', { type: 'checkbox', checked: style.layers.has(k), onchange: (ev) => { ev.target.checked ? style.layers.add(k) : style.layers.delete(k); map.invalidate(); } }), name);
-  clear(townPanel, h('div', { class: 'pane-title' }, h('span', S.name), h('span', { class: 'aside' }, placed.plan.cropped ? `centre ${((placed.plan.R * 2) / 1000).toFixed(1)} km` : S.class)),
+  clear(townPanel, h('div', { class: 'pane-title' }, h('span', S.name), h('span', { class: 'aside' }, placed.plan.cropped ? `centre of ${cityArea(placed.plan)}` : S.class)),
     h('label', { class: 'field' }, 'Fill', h('select', { onchange: (ev) => { style.fill = ev.target.value; map.invalidate(); } }, FILLS.map(([k, n]) => h('option', { value: k, selected: k === style.fill }, k === 'none' ? 'As built' : n)))),
     h('div', toggle('buildings', 'Buildings'), toggle('streets', 'Streets'), toggle('lots', 'Lots'), toggle('sites', 'Ports, fields and stations'), toggle('labels', 'Names'), toggle('places', 'Places')),
     h('div', { class: 'small dim', style: { marginTop: '6px' } }, `Founded ${S.founded}. The year above shows it as it was.`),
@@ -189,7 +189,7 @@ function onHover(p, e, town) {
   const W = simulated();
   if (!W || !p) { tip.style.display = 'none'; if (!p) hoverCell = ''; return; }
   if (town) {
-    const text = townPartText(town.placed, town.hit);
+    const text = townPartText(town.quarter ?? town.placed, town.hit);
     hoverCell = '';
     placeTip(e);
     tip.replaceChildren(h('div', h('b', town.placed.town.name)), h('div', text), h('div', { class: 'mono dim' }, formatAddress(p.hex)));
@@ -212,10 +212,12 @@ function onClick(p, e, cityId, town) {
   const W = simulated(); if (!W) return;
   map.townStyle.selected = null;
   if (town) {
-    const id = town.placed.town.id, entry = townEntry(app.worldId, id);
+    const id = town.placed.town.id, whole = townEntry(app.worldId, id), part = town.quarter;
+    // a quarter past the centre is a plan of its own: inspect it as such
+    const entry = whole && part ? { ...whole, plan: part.plan, S: part.S } : whole;
     if (entry) {
       pinned = { town: id }; app.townId = id; map.selection = id; map.hex = null;
-      map.townStyle.selected = town.hit.type === 'ground' ? null : { town: id, hit: town.hit };
+      map.townStyle.selected = town.hit.type === 'ground' ? null : { town: id, hit: town.hit, quarter: part ? `${part.a},${part.b}` : undefined };
       inspectTownPart(town.hit, entry, inspEl);
       if (p) inspEl.append(routeEnds({ point: llToVec(p.lat, p.lon), name: partName(entry, town.hit) }));
       map.invalidate();

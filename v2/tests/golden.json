@@ -1,98 +1,610 @@
 {
-  "Earthlike": {
-    "elev": "e5e2baaa0db6437a",
-    "temp": "a8f524e7550fb372",
-    "precip": "30f5f5f78d5ddea8",
-    "biome": "9c506413efc8b09b",
-    "discharge": "23b51d55d799abd9",
-    "pop": "294513c6b775eedc",
-    "owner": "44851c0dc0e799ec",
-    "cities": "044dc9817d6d3f84",
-    "history": "45d316deb6c3f501",
-    "totalPop": 6900118
+ "Earthlike": {
+  "elev": {
+   "hash": "e5e2baaa0db6437a",
+   "mean": -3097,
+   "min": -10940,
+   "max": 3643,
+   "set": 40961
   },
-  "Airless": {
-    "elev": "6cf3467987461538",
-    "temp": "cb134a56be1d7330",
-    "precip": "bf6d02140162cec5",
-    "biome": "e90a9df1b76a5224",
-    "discharge": "bf6d02140162cec5",
-    "pop": "b5ade6c5ef03c0cd",
-    "owner": "517de53e8cdb2cde",
-    "cities": "9646b052240cc257",
-    "history": "881e441ee5d8a83a",
-    "totalPop": 642
+  "tempAnn": {
+   "hash": "a8f524e7550fb372",
+   "mean": 13.18,
+   "min": -55.77,
+   "max": 27.3,
+   "set": 40962
   },
-  "Burning": {
-    "elev": "c48970ab878eddda",
-    "temp": "16da92be724fd195",
-    "precip": "c54b232568fd6c2a",
-    "biome": "9b26ef0decd0db22",
-    "discharge": "30779f38e70d74ee",
-    "pop": "cdada63ab3a3fa3d",
-    "owner": "68548b657e6083f2",
-    "cities": "6ddfb8c7ac394ad4",
-    "history": "1142e19eea0828ea",
-    "totalPop": 535063
+  "precipAnn": {
+   "hash": "30f5f5f78d5ddea8",
+   "mean": 1031,
+   "min": 1.188,
+   "max": 5327,
+   "set": 40962
   },
-  "Medieval": {
-    "elev": "ebf97c873f26fae7",
-    "temp": "2f110182c81b80a2",
-    "precip": "a4ab923aeaa37763",
-    "biome": "496b599b7ad67638",
-    "discharge": "635d535c299973ea",
-    "pop": "d5df1281c819cf14",
-    "owner": "2ee7da72b926d2c9",
-    "cities": "59199b6982e733c2",
-    "history": "e0185b63c9350122",
-    "totalPop": 7888841
+  "discharge": {
+   "hash": "23b51d55d799abd9",
+   "mean": 110.3,
+   "min": 0,
+   "max": 23870,
+   "set": 9769
   },
-  "Alien": {
-    "elev": "511dc914931f6c12",
-    "temp": "593a309fed027da7",
-    "precip": "770ac8158f7b3132",
-    "biome": "5a1e1bece07c623a",
-    "discharge": "d4108dfca0d1fbcc",
-    "pop": "a26546d9644d1dfd",
-    "owner": "fcbe2cebfc76b75b",
-    "cities": "dc2757f449c03f3e",
-    "history": "ff1a55cddd7cf5ec",
-    "totalPop": 1411536253
+  "biome": {
+   "hash": "9c506413efc8b09b",
+   "mean": 2.679,
+   "min": 0,
+   "max": 23,
+   "set": 9769
   },
-  "Failed": {
-    "elev": "ebaa67b0e44d8bc4",
-    "temp": "a4c20d9caa5a4064",
-    "precip": "2fb667a07d2dd211",
-    "biome": "0e8c03dfd4716225",
-    "discharge": "a056c20160a76b18",
-    "pop": "bf6d02140162cec5",
-    "owner": "517de53e8cdb2cde",
-    "cities": "f49e87fd5b43b68e",
-    "history": "b14490b9749d76b3",
-    "totalPop": 0
+  "pop": {
+   "hash": "f87505c6c5bc8fa8",
+   "mean": 168.5,
+   "min": 0,
+   "max": 1458000,
+   "set": 944
   },
-  "Locked": {
-    "elev": "a62df2f94baca708",
-    "temp": "c71b6228b082dd8c",
-    "precip": "e8f960a4feff8255",
-    "biome": "5d0bab4120885f39",
-    "discharge": "cec84299d947dad8",
-    "pop": "cf33e5317c97a32a",
-    "owner": "078e78e85ae2455d",
-    "cities": "a46b9e4e376ad868",
-    "history": "1614b3a6dbf4dfb0",
-    "totalPop": 233534283
+  "owner": {
+   "hash": "19b40942779967fe",
+   "mean": -0.8946,
+   "min": -1,
+   "max": 6,
+   "set": 40650
   },
-  "Tomb": {
-    "elev": "b9e7a9ac955fd867",
-    "temp": "5a36da1819077fd6",
-    "precip": "b59e61b7caaac233",
-    "biome": "d96f1476a99c1eb9",
-    "discharge": "255a626bd9327cda",
-    "pop": "bf6d02140162cec5",
-    "owner": "517de53e8cdb2cde",
-    "cities": "2e0c6bbde4af3772",
-    "history": "8e7be10eb1e2d3eb",
-    "totalPop": 0
-  }
+  "towns": {
+   "hash": "7da0b8d26f957bd2",
+   "count": 78,
+   "largest": [
+    "Oikpraigate 1507102",
+    "Naiqchoum 680968",
+    "Aikaeprkhoq 442453",
+    "Oichai Market 437384",
+    "Ailon Market 427242"
+   ]
+  },
+  "history": {
+   "hash": "e8f1733b073d51f5",
+   "events": {
+    "planetfall": 1,
+    "colony": 2,
+    "founding": 77,
+    "plague": 7,
+    "war": 8,
+    "secession": 7,
+    "road": 8,
+    "conquest": 4,
+    "disaster": 81,
+    "independence": 1,
+    "culture": 10,
+    "politics": 1
+   }
+  },
+  "totalPop": 6900118
+ },
+ "Airless": {
+  "elev": {
+   "hash": "6cf3467987461538",
+   "mean": 2981,
+   "min": 1,
+   "max": 9136,
+   "set": 40962
+  },
+  "tempAnn": {
+   "hash": "cb134a56be1d7330",
+   "mean": -36.76,
+   "min": -208.6,
+   "max": -12.15,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "bf6d02140162cec5",
+   "mean": 0,
+   "min": 0,
+   "max": 0,
+   "set": 0
+  },
+  "discharge": {
+   "hash": "bf6d02140162cec5",
+   "mean": 0,
+   "min": 0,
+   "max": 0,
+   "set": 0
+  },
+  "biome": {
+   "hash": "e90a9df1b76a5224",
+   "mean": 5.557,
+   "min": 1,
+   "max": 23,
+   "set": 40962
+  },
+  "pop": {
+   "hash": "12fa7f4ccbdb6300",
+   "mean": 0.01567,
+   "min": 0,
+   "max": 642,
+   "set": 1
+  },
+  "owner": {
+   "hash": "517de53e8cdb2cde",
+   "mean": -1,
+   "min": -1,
+   "max": -1,
+   "set": 40962
+  },
+  "towns": {
+   "hash": "da8bd168ee8cd998",
+   "count": 1,
+   "largest": [
+    "Traeus Gate 642"
+   ]
+  },
+  "history": {
+   "hash": "ae49dd9141fd10c7",
+   "events": {
+    "planetfall": 1,
+    "colony": 10,
+    "plague": 1,
+    "independence": 1
+   }
+  },
+  "totalPop": 642
+ },
+ "Burning": {
+  "elev": {
+   "hash": "c48970ab878eddda",
+   "mean": 2676,
+   "min": 1,
+   "max": 8563,
+   "set": 40962
+  },
+  "tempAnn": {
+   "hash": "16da92be724fd195",
+   "mean": 66.16,
+   "min": 20.93,
+   "max": 94.39,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "c54b232568fd6c2a",
+   "mean": 628.1,
+   "min": 21.15,
+   "max": 7863,
+   "set": 40962
+  },
+  "discharge": {
+   "hash": "30779f38e70d74ee",
+   "mean": 73.2,
+   "min": 0.0003483,
+   "max": 19690,
+   "set": 40962
+  },
+  "biome": {
+   "hash": "9b26ef0decd0db22",
+   "mean": 19.1,
+   "min": 19,
+   "max": 23,
+   "set": 40962
+  },
+  "pop": {
+   "hash": "80c8536ee1872475",
+   "mean": 13.06,
+   "min": 0,
+   "max": 124700,
+   "set": 1020
+  },
+  "owner": {
+   "hash": "980cdedd5ce70422",
+   "mean": -0.9595,
+   "min": -1,
+   "max": 2,
+   "set": 40326
+  },
+  "towns": {
+   "hash": "074693b7310221f4",
+   "count": 29,
+   "largest": [
+    "Zoualeiard Stead 129023",
+    "Oufeiprmarket 65969",
+    "Ateilar Stead 41234",
+    "Adrstead 38472",
+    "Krouardeidr 37565"
+   ]
+  },
+  "history": {
+   "hash": "59c7c53955487990",
+   "events": {
+    "planetfall": 1,
+    "founding": 28,
+    "road": 2,
+    "colony": 1,
+    "disaster": 6,
+    "plague": 4,
+    "secession": 2,
+    "independence": 1,
+    "culture": 5
+   }
+  },
+  "totalPop": 535063
+ },
+ "Medieval": {
+  "elev": {
+   "hash": "ebf97c873f26fae7",
+   "mean": -3326,
+   "min": -10960,
+   "max": 5400,
+   "set": 40961
+  },
+  "tempAnn": {
+   "hash": "2f110182c81b80a2",
+   "mean": 12.42,
+   "min": -67.59,
+   "max": 29,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "a4ab923aeaa37763",
+   "mean": 1052,
+   "min": 0.146,
+   "max": 4393,
+   "set": 40962
+  },
+  "discharge": {
+   "hash": "635d535c299973ea",
+   "mean": 68.75,
+   "min": 0,
+   "max": 20770,
+   "set": 8715
+  },
+  "biome": {
+   "hash": "496b599b7ad67638",
+   "mean": 1.552,
+   "min": 0,
+   "max": 23,
+   "set": 8715
+  },
+  "pop": {
+   "hash": "f198204e672f705b",
+   "mean": 192.6,
+   "min": 0,
+   "max": 135800,
+   "set": 1385
+  },
+  "owner": {
+   "hash": "1c0abcfc1350c6ff",
+   "mean": -0.8536,
+   "min": -1,
+   "max": 9,
+   "set": 40178
+  },
+  "towns": {
+   "hash": "114f3ba6417f1f4a",
+   "count": 159,
+   "largest": [
+    "Thaeng Stead 198367",
+    "Zhieshaeshgate 182436",
+    "Graeilburg 180270",
+    "Shaewoton 156841",
+    "Grir 146385"
+   ]
+  },
+  "history": {
+   "hash": "7e34ab6041fbc573",
+   "events": {
+    "planetfall": 1,
+    "founding": 158,
+    "colony": 3,
+    "disaster": 419,
+    "road": 18,
+    "secession": 9,
+    "war": 8,
+    "conquest": 4,
+    "independence": 1,
+    "culture": 56,
+    "plague": 10
+   }
+  },
+  "totalPop": 7888841
+ },
+ "Alien": {
+  "elev": {
+   "hash": "511dc914931f6c12",
+   "mean": -1524,
+   "min": -10840,
+   "max": 4639,
+   "set": 40962
+  },
+  "tempAnn": {
+   "hash": "593a309fed027da7",
+   "mean": 20.69,
+   "min": -47.5,
+   "max": 36.87,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "770ac8158f7b3132",
+   "mean": 1451,
+   "min": 1.496,
+   "max": 7913,
+   "set": 40962
+  },
+  "discharge": {
+   "hash": "d4108dfca0d1fbcc",
+   "mean": 408.7,
+   "min": 0,
+   "max": 120000,
+   "set": 18447
+  },
+  "biome": {
+   "hash": "5a1e1bece07c623a",
+   "mean": 5.28,
+   "min": 0,
+   "max": 23,
+   "set": 18447
+  },
+  "pop": {
+   "hash": "48ae62551934737d",
+   "mean": 34460,
+   "min": 0,
+   "max": 289900000,
+   "set": 607
+  },
+  "owner": {
+   "hash": "37c0fa4da10dbf78",
+   "mean": -0.9563,
+   "min": -1,
+   "max": 3,
+   "set": 40897
+  },
+  "towns": {
+   "hash": "d8df960c23005be1",
+   "count": 9,
+   "largest": [
+    "Khery 339010448",
+    "Choumarket 317774641",
+    "Edrchou Burg 249405568",
+    "Chemy 162364497",
+    "Pie 155703280"
+   ]
+  },
+  "history": {
+   "hash": "2d537310d5ff169e",
+   "events": {
+    "founding": 9,
+    "plague": 27,
+    "disaster": 37,
+    "secession": 9,
+    "war": 7,
+    "conquest": 7,
+    "culture": 3
+   }
+  },
+  "totalPop": 1411536253
+ },
+ "Failed": {
+  "elev": {
+   "hash": "ebaa67b0e44d8bc4",
+   "mean": -2568,
+   "min": -10890,
+   "max": 5794,
+   "set": 40961
+  },
+  "tempAnn": {
+   "hash": "a4c20d9caa5a4064",
+   "mean": 12,
+   "min": -52.84,
+   "max": 27.41,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "2fb667a07d2dd211",
+   "mean": 1010,
+   "min": 1.501,
+   "max": 4643,
+   "set": 40962
+  },
+  "discharge": {
+   "hash": "a056c20160a76b18",
+   "mean": 138.6,
+   "min": 0,
+   "max": 56130,
+   "set": 11082
+  },
+  "biome": {
+   "hash": "0e8c03dfd4716225",
+   "mean": 2.345,
+   "min": 0,
+   "max": 23,
+   "set": 11082
+  },
+  "pop": {
+   "hash": "bf6d02140162cec5",
+   "mean": 0,
+   "min": 0,
+   "max": 0,
+   "set": 0
+  },
+  "owner": {
+   "hash": "517de53e8cdb2cde",
+   "mean": -1,
+   "min": -1,
+   "max": -1,
+   "set": 40962
+  },
+  "towns": {
+   "hash": "64f25453f10f9131",
+   "count": 0,
+   "largest": []
+  },
+  "history": {
+   "hash": "27c47b655669ba84",
+   "events": {
+    "planetfall": 1,
+    "colony": 2,
+    "plague": 3,
+    "founding": 14,
+    "disaster": 19,
+    "secession": 3,
+    "road": 2,
+    "independence": 1,
+    "collapse": 1,
+    "ruin": 15,
+    "war": 3,
+    "culture": 4,
+    "politics": 1,
+    "merger": 1
+   }
+  },
+  "totalPop": 0
+ },
+ "Locked": {
+  "elev": {
+   "hash": "a62df2f94baca708",
+   "mean": -2828,
+   "min": -11070,
+   "max": 5798,
+   "set": 40961
+  },
+  "tempAnn": {
+   "hash": "c71b6228b082dd8c",
+   "mean": 18.83,
+   "min": -43.33,
+   "max": 60.85,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "e8f960a4feff8255",
+   "mean": 1449,
+   "min": 0.07911,
+   "max": 15120,
+   "set": 40962
+  },
+  "discharge": {
+   "hash": "cec84299d947dad8",
+   "mean": 79.86,
+   "min": 0,
+   "max": 39670,
+   "set": 9488
+  },
+  "biome": {
+   "hash": "5d0bab4120885f39",
+   "mean": 1.657,
+   "min": 0,
+   "max": 23,
+   "set": 9488
+  },
+  "pop": {
+   "hash": "e39e069df96a2e20",
+   "mean": 5701,
+   "min": 0,
+   "max": 17570000,
+   "set": 1188
+  },
+  "owner": {
+   "hash": "e35693b42b8ce479",
+   "mean": -0.8941,
+   "min": -1,
+   "max": 5,
+   "set": 40635
+  },
+  "towns": {
+   "hash": "276397d20eb791c6",
+   "count": 156,
+   "largest": [
+    "Glemarket 17784938",
+    "Auk 13461741",
+    "Hir Gate 11854235",
+    "Bushdia 9397712",
+    "Ukoth 6506968"
+   ]
+  },
+  "history": {
+   "hash": "ab0779778041e8a7",
+   "events": {
+    "planetfall": 1,
+    "colony": 5,
+    "founding": 155,
+    "plague": 9,
+    "road": 16,
+    "disaster": 235,
+    "secession": 5,
+    "culture": 42,
+    "independence": 1,
+    "war": 5,
+    "conquest": 2
+   }
+  },
+  "totalPop": 233534283
+ },
+ "Tomb": {
+  "elev": {
+   "hash": "b9e7a9ac955fd867",
+   "mean": -2391,
+   "min": -10460,
+   "max": 5370,
+   "set": 40962
+  },
+  "tempAnn": {
+   "hash": "5a36da1819077fd6",
+   "mean": 12.07,
+   "min": -66.02,
+   "max": 28.08,
+   "set": 40962
+  },
+  "precipAnn": {
+   "hash": "b59e61b7caaac233",
+   "mean": 1002,
+   "min": 0.4616,
+   "max": 5043,
+   "set": 40962
+  },
+  "discharge": {
+   "hash": "255a626bd9327cda",
+   "mean": 102.1,
+   "min": 0,
+   "max": 36310,
+   "set": 11621
+  },
+  "biome": {
+   "hash": "d96f1476a99c1eb9",
+   "mean": 3.584,
+   "min": 0,
+   "max": 23,
+   "set": 11621
+  },
+  "pop": {
+   "hash": "bf6d02140162cec5",
+   "mean": 0,
+   "min": 0,
+   "max": 0,
+   "set": 0
+  },
+  "owner": {
+   "hash": "517de53e8cdb2cde",
+   "mean": -1,
+   "min": -1,
+   "max": -1,
+   "set": 40962
+  },
+  "towns": {
+   "hash": "cc2a7a43a23d1f86",
+   "count": 0,
+   "largest": []
+  },
+  "history": {
+   "hash": "3af3dc404b810553",
+   "events": {
+    "planetfall": 1,
+    "founding": 239,
+    "colony": 3,
+    "plague": 12,
+    "collapse": 1,
+    "ruin": 240,
+    "disaster": 479,
+    "road": 13,
+    "secession": 6,
+    "war": 10,
+    "culture": 99,
+    "independence": 1
+   }
+  },
+  "totalPop": 0
+ }
 }

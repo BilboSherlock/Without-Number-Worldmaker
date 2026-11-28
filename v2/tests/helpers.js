@@ -1,7 +1,7 @@
 /** Shared test fixtures: small worlds that cover the main branches of the simulation. */
 import { createHash } from 'node:crypto';
 import { paramsFromWorld } from '../src/world/params.js';
-import { generateWorld } from '../src/world/pipeline.js';
+import { worldFor, worldsFor } from './tools/worlds.mjs';
 
 export const RES = 6; // draft grid level keeps the suite to a few seconds
 
@@ -19,14 +19,27 @@ export const FIXTURES = [
 
 const cache = new Map();
 
-/** Generate (and memoise) a fixture world at draft resolution. */
+/** A fixture's parameters at draft resolution. */
+export function paramsOf(fixture) {
+  const P = paramsFromWorld(fixture);
+  P.res = RES;
+  return P;
+}
+
+/** A fixture world, from the shared cache (tools/worlds.mjs). */
 export async function worldOf(fixture) {
   if (!cache.has(fixture.name)) {
-    const P = paramsFromWorld(fixture);
-    P.res = RES;
-    cache.set(fixture.name, { P, W: await generateWorld(P, () => {}) });
+    const P = paramsOf(fixture);
+    cache.set(fixture.name, { P, W: await worldFor(P) });
   }
   return cache.get(fixture.name);
+}
+
+/** Every fixture world, any not yet made being made side by side. */
+export async function allWorlds(o) {
+  const params = FIXTURES.map(paramsOf), worlds = await worldsFor(params, o);
+  FIXTURES.forEach((f, i) => cache.set(f.name, { P: params[i], W: worlds[i] }));
+  return worlds;
 }
 
 /** A stable digest of typed arrays and plain values. */

@@ -141,31 +141,6 @@ export class WayGraph {
         (covered.get(road) ?? covered.set(road, []).get(road)).push([from, to]);
       }
     }
-    // in a planned town the trains stop apart from the streets: each line is cut at the platform, its only way on and off
-    const stops = new Map(); // road node → its planned town
-    const stations = [];
-    for (const placed of towns.values()) {
-      const plan = placed.plan, site = plan.sites?.find((q) => q.type === 'rail'), [x, y] = site?.center ?? [plan.core?.x, plan.core?.y];
-      let line = null, bd = Infinity;
-      for (const st of plan.streets) {
-        const r = st.rail && roads[st.link?.road];
-        if (!r) continue;
-        const ends = [r.a, r.b].filter((node) => roadNodes[node].city === placed.town.id);
-        for (const node of ends) stops.set(node, placed);
-        if (!ends.length) continue; // a line passing by that does not call here
-        for (let i = 1; i < st.pts.length; i++) {
-          const [ax, ay] = st.pts[i - 1], dx = st.pts[i][0] - ax, dy = st.pts[i][1] - ay, t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-          const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
-          if (d < bd) { bd = d; line = st; }
-        }
-      }
-      if (!line) continue;
-      const { road, from, to } = line.link, total = runs[road].at(-1);
-      const at = Math.min(total, Math.max(0, from + along(line.pts, x, y) * ((to - from) / (lengthOf(line.pts) || 1))));
-      const list = cuts.get(road) ?? cuts.set(road, []).get(road), had = list.find((v) => Math.abs(v - at) <= SAME);
-      if (had === undefined && at > SAME && at < total - SAME) list.push(at);
-      stations.push({ placed, site, line, road, at: had ?? at });
-    }
     for (const list of cuts.values()) list.sort((a, b) => a - b);
 
     // nodes are named, and two names for one place are joined
@@ -176,7 +151,15 @@ export class WayGraph {
       return i;
     };
     const find = (a) => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
-    const endKey = (road, node) => key(roads[road].cls >= 3 && stops.has(node) ? `rail:${node}` : `n:${node}`, roadNodes[node].p);
+    // a town's railways meet at its station, a node of the network set back from the middle (network/roads.js): the rails end
+    // on its platform, which is reached on foot from the road there, so no street runs straight on to the line
+    const platforms = new Map(); // station node → its town
+    const endKey = (road, node) => {
+      const town = roadNodes[node].station;
+      if (town === undefined || roads[road].cls < 3) return key(`n:${node}`, roadNodes[node].p);
+      platforms.set(node, town);
+      return key(`platform:${node}`, roadNodes[node].p);
+    };
     const roadKey = (road, d) => {
       const total = runs[road].at(-1);
       if (d <= SAME) return endKey(road, roads[road].a);
@@ -230,17 +213,11 @@ export class WayGraph {
       }
     }
 
-    // each station: reached on foot from the nearest street
-    for (const { placed, site, line, road, at } of stations) {
-      const id = placed.town.id, platform = roadKey(road, at), stop = where[platform];
-      let door = null, dd = Infinity;
-      for (const [name, i] of keys) {
-        if (!name.startsWith(`t:${id}:`)) continue;
-        const gapTo = chord3(where[i], stop);
-        if (gapTo < dd) { dd = gapTo; door = i; }
-      }
-      if (door === null) continue;
-      edges.push(timed({ a: door, b: platform, length: dd * Rm, cls: 0, name: site?.name ?? 'Halt', built: line.built, pts: [where[door], stop], marks: [], ferried: 0, road: null, town: id, street: null }, tech, 'foot', [0, 0]));
+    for (const [node, town] of platforms) {
+      const door = keys.get(`n:${node}`), platform = keys.get(`platform:${node}`);
+      if (door === undefined) continue;
+      const name = towns.get(town)?.plan.sites?.find((q) => q.type === 'rail')?.name ?? `${W.cities[town].name} station`;
+      edges.push(timed({ a: door, b: platform, length: 40, cls: 0, name, built: 0, pts: [where[door], where[platform]], marks: [], ferried: 0, road: null, town, street: null }, tech, 'foot', [0, 0]));
     }
 
     // number the places

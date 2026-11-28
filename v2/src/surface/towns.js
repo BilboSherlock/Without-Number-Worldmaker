@@ -9,10 +9,10 @@
  */
 import { tangentFrame } from '../kernel/hexgrid.js';
 import { townVector } from './siting.js';
+import { WINDOW } from './footprint.js';
 
 /** What a point of a town is. */
 export const TOWN = { STREET: 1, BUILDING: 2, LOT: 3, PARK: 4, SITE: 5, FIELD: 6, SUBURB: 7, VERGE: 8 };
-export const TOWN_NAMES = ['', 'street', 'building', 'yard or lot', 'open ground', 'port, field or station', 'farmland', 'outer city', 'verge'];
 
 const BUCKET = 32; // metres: the building index
 
@@ -42,9 +42,10 @@ export class PlacedTown {
     this.centre = townVector(surface.W, town);
     this.frame = tangentFrame(this.centre);
     this.Rm = surface.Rm;
-    // how far from the centre anything of this town can be: the plan's frame, or the whole of a city drawn only at its heart
-    this.suburb = plan.cropped ? plan.Rfull : 0;
-    this.reach = Math.max(Math.hypot(plan.width, plan.height) / 2, this.suburb * 1.2);
+    // the ground its people cover, and how far from the centre anything of this town can be
+    this.footprint = plan.footprint;
+    const box = this.footprint.box;
+    this.reach = Math.max(Math.hypot(plan.width, plan.height) / 2, Math.hypot(Math.max(-box[0], box[2]), Math.max(-box[1], box[3])) + this.footprint.s);
     this.cosReach = Math.cos(Math.min(1, (this.reach + 50) / this.Rm));
     this.buildings = new Map();
     plan.buildings.forEach((b, i) => {
@@ -58,6 +59,21 @@ export class PlacedTown {
         }
       }
     });
+    this.lots = new Map();
+    for (const lot of plan.lots ?? []) {
+      const xs = lot.poly.map((p) => p[0]), ys = lot.poly.map((p) => p[1]);
+      for (let gy = Math.floor(Math.min(...ys) / BUCKET); gy <= Math.floor(Math.max(...ys) / BUCKET); gy++) {
+        for (let gx = Math.floor(Math.min(...xs) / BUCKET); gx <= Math.floor(Math.max(...xs) / BUCKET); gx++) {
+          const key = gy * 100003 + gx, list = this.lots.get(key);
+          if (list) list.push(lot); else this.lots.set(key, [lot]);
+        }
+      }
+    }
+  }
+
+  /** The plot holding a plan point in `year`, or undefined. */
+  lotAt(x, y, year = Infinity) {
+    return this.lots.get(Math.floor(y / BUCKET) * 100003 + Math.floor(x / BUCKET))?.find((l) => l.built <= year && inPoly(x, y, l.poly));
   }
 
   /** The plan point of a point of the planet, or null when it is nowhere near the town. */
@@ -96,20 +112,21 @@ export class PlacedTown {
       if (plan.water[at]) return null; // water is the surface's to describe
       if (plan.street[at]) return hit(TOWN.STREET);
       const id = plan.blockId[at];
-      if (id >= 0 && (plan.blocks[id].firstBuilt ?? plan.blocks[id].built) <= year) return hit(plan.blocks[id].open ? TOWN.PARK : TOWN.LOT, -1, id);
+      if (id >= 0 && plan.blocks[id].open && (plan.blocks[id].firstBuilt ?? plan.blocks[id].built) <= year) return hit(TOWN.PARK, -1, id);
+      const lot = this.lotAt(x, y, year);
+      if (lot) return hit(TOWN.LOT, -1, lot.block);
       if (plan.parcels?.parcel[at] >= 0) return hit(TOWN.FIELD);
-      // ground inside the built area that no street, block or field claims is cleared ground: verges and back land
-      if (Math.hypot(x - plan.core.x, y - plan.core.y) < plan.R * 0.9) return hit(TOWN.VERGE);
     }
-    // a great city goes on past the quarter drawn street by street: its true extent is built ground, thinning to the edge
-    if (this.suburb) {
-      const dx = x - plan.core.x, dy = y - plan.core.y, d = Math.hypot(dx, dy);
-      if (d > plan.R * 0.97 && d < this.suburb) {
-        const n = this.surface.noise, ragged = this.suburb * (0.8 + 0.35 * n.noise(dx / 700, dy / 700, this.town.id + 0.5));
-        if (d < ragged) return { kind: TOWN.SUBURB, at, building: -1, block: -1, x, y };
-      }
-    }
-    return null;
+    // the rest of the town's ground is back land and verges near the centre, and the outer city past what is drawn
+    const fx = x - plan.width / 2, fy = y - plan.height / 2;
+    if (!this.footprint.contains(fx, fy)) return null;
+    if (Math.abs(fx) <= WINDOW[0] && Math.abs(fy) <= WINDOW[1]) return at >= 0 && plan.water[at] ? null : hit(TOWN.VERGE);
+    return hit(TOWN.SUBURB);
+  }
+
+  /** The footprint as plain data, for the ground workers: they lay no road earthworks inside it. */
+  ground() {
+    return { centre: this.centre, east: this.frame.east, north: this.frame.north, cosReach: this.cosReach, s: this.footprint.s, cells: this.footprint.cells };
   }
 
   /**

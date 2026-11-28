@@ -4,6 +4,9 @@
  * vault where it has them, decide which of the possible trades are favoured. Every industry carries its reason.
  */
 import { resourcesOf } from '../world/commerce.js';
+import { INDUSTRIES, WORLD_TAG_FX } from '../data/settlement.data.js';
+import { Rng } from '../kernel/rng.js';
+import { clamp } from '../kernel/math.js';
 import { classOf } from '../economy/profile.js';
 
 /** How each trade class leans, by industry theme. */
@@ -105,4 +108,43 @@ export function planetIndustries({ W, town, world, tl, pop, count, sealed, favou
   const rest = possible.filter((i) => i !== chief).map((i) => ({ i, score: i.weight * (0.6 + 0.8 * rng.next()) })).sort((a, b) => b.score - a.score);
   out.push(...rest.slice(0, Math.max(0, count - out.length)).map((x) => x.i));
   return out.map(({ weight, ...i }) => i);
+}
+
+/**
+ * What a planet town lives by: one answer for the town's own page and for the world's economy. It follows the town's
+ * country and roads, the world's tags and trade class, and the town's roles.
+ * @param {object} [world] the world's profile, whose trade class and tags favour some trades; the simulated one by default
+ */
+export function townIndustries(W, town, world = W.params) {
+  const P = W.params, tl = Math.floor(+(W.techNow ?? P.tech) || 0);
+  const favoured = new Set();
+  for (const t of P.tags ?? []) WORLD_TAG_FX[t]?.ind?.forEach((i) => favoured.add(i));
+  if (town.coastal) favoured.add('Fishing and aquaculture');
+  for (const [role, industry] of [['mining town', 'Mineral extraction'], ['farming centre', 'Grain farming'], ['major port', 'Port services']]) if (town.roles?.includes(role)) favoured.add(industry);
+  const pool = INDUSTRIES.filter((i) => tl >= i.tl[0] && tl <= i.tl[1] + 0.5);
+  const count = clamp(2 + Math.floor(Math.log10(Math.max(1000, town.total) / 1000)), 2, 5);
+  return planetIndustries({ W, town, world, tl, pop: town.total, count, sealed: !P.breathable, favoured, rng: new Rng(`${P.seed}:industry:${town.id}`), pool });
+}
+
+/** Move a share of one mix of quantities toward another's shape, keeping its total. */
+function reshape(base, shape, weight = 0.5) {
+  const total = Object.values(base).reduce((a, b) => a + b, 0), other = Object.values(shape).reduce((a, b) => a + b, 0);
+  if (!total || !other) return;
+  for (const k of Object.keys(base)) base[k] = Math.round(total * ((1 - weight) * (base[k] / total) + weight * ((shape[k] ?? 0) / other)));
+}
+
+/**
+ * Settle what every town lives by, and let the sum of it shape what the world as a whole makes and wants: the sector
+ * market reads the world's output and demand, so it trades what the towns actually do.
+ */
+export function runIndustry(W) {
+  const out = {}, inp = {};
+  for (const town of W.aliveCities ?? []) {
+    const list = townIndustries(W, town);
+    for (const industry of list) {
+      for (const [k, v] of Object.entries(industry.out)) out[k] = (out[k] ?? 0) + (v * town.total) / list.length;
+      for (const [k, v] of Object.entries(industry.inp)) inp[k] = (inp[k] ?? 0) + (v * town.total) / list.length;
+    }
+  }
+  if (W.economy) { reshape(W.economy.output, out); reshape(W.economy.demand, inp); }
 }

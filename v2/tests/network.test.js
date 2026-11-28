@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIXTURES, worldOf, digest, RES } from './helpers.js';
 import * as params from '../src/world/params.js';
-import { generateWorld } from '../src/world/pipeline.js';
+import { worldsFor } from './tools/worlds.mjs';
 import { surfaceOf } from '../src/surface/field.js';
 import { townVector } from '../src/surface/siting.js';
 import { roadRoute } from '../src/network/query.js';
@@ -47,10 +47,13 @@ test('a road entering a town frame is the town\'s main street there, within a me
       }
       return best;
     };
-    for (const edge of W.network.roads) {
+    // only a road with a stored point near the frame can cross it
+    const near = Math.cos((Math.hypot(plan.width, plan.height) + 4000) / S.Rm);
+    const close = (e) => { for (let i = 0; i < e.points.length; i += 3) if (e.points[i] * c[0] + e.points[i + 1] * c[1] + e.points[i + 2] * c[2] > near) return true; return false; };
+    for (const edge of W.network.roads.filter(close)) {
       for (const [v, along] of walk(edge, S.Rm, 25)) {
         const d = v[0] * c[0] + v[1] * c[1] + v[2] * c[2];
-        if (d < 0.999) continue;
+        if (d < near) continue;
         const x = plan.width / 2 + ((v[0] * f.east[0] + v[1] * f.east[1] + v[2] * f.east[2]) / d) * S.Rm;
         const y = plan.height / 2 - ((v[0] * f.north[0] + v[1] * f.north[1] + v[2] * f.north[2]) / d) * S.Rm;
         if (x < 30 || y < 30 || x > plan.width - 30 || y > plan.height - 30) continue;
@@ -101,7 +104,7 @@ test('a coarser drawing of a line uses a subset of the finer drawing\'s points',
 test('the network is the same every time it is built', async () => {
   const P = params.paramsFromWorld(base);
   P.res = RES;
-  const a = await generateWorld(structuredClone(P), () => {}), b = (await worldOf(base)).W;
+  const b = (await worldOf(base)).W, [a] = await worldsFor([P], { fresh: true });
   const sig = (W) => digest(...[...W.network.rivers, ...W.network.roads].map((e) => e.points), JSON.stringify(W.network.roads.map((e) => [e.cls, e.structures])));
   assert.equal(sig(a), sig(b));
 });

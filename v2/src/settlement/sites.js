@@ -50,11 +50,13 @@ export function townRiverWidth(S, ctx) {
   return S.site === 'River' ? clamp(Math.min(Math.sqrt(S.pop / builtDensity(+ctx.world?.tech || 0, S.pop) / Math.PI), 1500) * 0.06, 10, 160) : 0;
 }
 
-/** A landing field: pads on a 150 m pitch, a terminal strip, hangars and tanks. Shrinks the pad count to fit `maxSide`. */
+/** A landing field: pads on a 150 m pitch, a terminal strip, hangars and tanks. Shrinks the pad count to fit `maxSide`. A
+ * place of a few hundred people has only a graded landing ground (`field`). */
 export function starportDims(pop, maxSide = Infinity) {
-  let pads = clamp(Math.round(2 + Math.sqrt(pop / 4000)), 2, 28), cols, rows, fw, fd;
-  for (;;) { cols = Math.ceil(Math.sqrt(pads * 1.4)); rows = Math.ceil(pads / cols); fw = cols * 150 + 120; fd = rows * 150 + 250; if ((fw <= maxSide && fd <= maxSide) || pads <= 2) break; pads--; }
-  return { pads, cols, rows, fw, fd };
+  if (pop < 2500) return { pads: 1, cols: 1, rows: 1, fw: 130, fd: 140, field: true };
+  let pads = clamp(Math.round(1 + Math.sqrt(pop / 4000)), 1, 28), cols, rows, fw, fd;
+  for (;;) { cols = Math.ceil(Math.sqrt(pads * 1.4)); rows = Math.ceil(pads / cols); fw = cols * 150 + 120; fd = rows * 150 + 250; if ((fw <= maxSide && fd <= maxSide) || pads <= 1) break; pads--; }
+  return { pads, cols, rows, fw, fd, field: false };
 }
 
 /**
@@ -374,13 +376,22 @@ function planStarport(plan, S, o) {
   const { tl, width, height, core } = plan, { rng, built } = o;
   const maxSide = Math.min(width, height) * 0.46;
   const pitch = 150;
-  let { pads, cols, rows, fw, fd } = starportDims(S.pop, maxSide);
+  let { pads, cols, rows, fw, fd, field } = starportDims(S.pop, maxSide);
   fw = Math.min(fw, maxSide); fd = Math.min(fd, maxSide);
   const spot = findFlat(plan, o, fw, fd, { prefer: o.exits?.[0], minDist: plan.R * 1.0 });
   if (!spot) return null;
   const { cx, cy, a } = spot, c = Math.cos(a), s = Math.sin(a), P = (u, v) => [cx + c * u - s * v, cy + s * u + c * v];
-  const site = { type: 'starport', name: 'Starport', poly: positive(spot.poly), aprons: [{ poly: positive(rectPoly(cx, cy, a, fw - 40, fd - 40)), kind: 'apron' }], lines: [{ kind: 'fence', pts: [...spot.poly, spot.poly[0]], width: 1 }], buildings: [], ships: [], gate: P(0, fd / 2 + 24), roadName: 'Starport Way', center: [cx, cy], stats: { pads, fieldM2: Math.round(fw * fd), padDiameterM: 70 } };
+  const site = { type: 'starport', name: field ? 'Landing ground' : 'Starport', poly: positive(spot.poly), aprons: [{ poly: positive(rectPoly(cx, cy, a, fw - 40, fd - 40)), kind: 'apron' }], lines: [{ kind: 'fence', pts: [...spot.poly, spot.poly[0]], width: 1 }], buildings: [], ships: [], gate: P(0, fd / 2 + 24), roadName: 'Starport Way', center: [cx, cy], stats: { pads, fieldM2: Math.round(fw * fd), padDiameterM: field ? 50 : 70 } };
   const piece = (u, v, w, h, use, extra = {}) => { const [x, y] = P(u, v); return { x, y, w, h, a, parts: [{ x, y, w, h, a, round: !!extra.round }], use, storeys: extra.storeys ?? 1, built: built(0.1), mat: extra.mat ?? 'concrete', shape: extra.shape ?? 'rectangle', site: 'starport', block: -1, lot: -1, district: -1 }; };
+  // a minimal starport: a flat landing zone, a control hut, a hydrogen pump and a store; no towers and no terminal
+  if (field) {
+    site.buildings.push(piece(0, -8, 50, 50, 'Pad', { shape: 'landing ground', round: true }));
+    if (rng.chance(0.4)) site.ships.push({ x: P(0, -8)[0], y: P(0, -8)[1], w: 26, h: 26, a, kind: 'shuttle' });
+    site.buildings.push(piece(-fw / 2 + 24, fd / 2 - 18, 18, 10, 'Warehouse', { shape: 'store shed', mat: 'steel' }));
+    site.buildings.push(piece(0, fd / 2 - 16, 7, 6, 'Transport', { shape: 'control hut', mat: 'steel' }));
+    site.buildings.push(piece(fw / 2 - 20, fd / 2 - 18, 8, 8, 'Utility', { shape: 'hydrogen pump', round: true, mat: 'steel' }));
+    return site;
+  }
   let placed = 0;
   for (let r = 0; r < rows && placed < pads; r++) for (let q = 0; q < cols && placed < pads; q++, placed++) {
     const u = -fw / 2 + 60 + pitch / 2 + q * pitch, v = -fd / 2 + 60 + pitch / 2 + r * pitch;
@@ -423,19 +434,28 @@ function planRail(plan, S, o) {
   const nx = -Math.sin(a), ny = Math.cos(a);
   let spot = null;
   const beside = pw / 2 + (o.roadWidth ?? 10) / 2 + 7; // centre of the yard from the running line
+  // beside the railway, at the end where the lines stop (the network's station for this town)
+  const lines = (o.roads ?? []).filter((r) => r.cls >= 3 && !r.invented);
+  const far = (p) => Math.hypot(p[0] - core.x, p[1] - core.y);
+  const end = lines.flatMap((r) => [r.pts[0], r.pts.at(-1)]).reduce((best, p) => (!best || far(p) < far(best) ? p : best), null);
+  const along = [];
+  for (const road of lines) {
+    for (let i = 1; i < road.pts.length; i++) {
+      const [x0, y0] = road.pts[i - 1], [x1, y1] = road.pts[i], len = Math.hypot(x1 - x0, y1 - y0), la = Math.atan2(y1 - y0, x1 - x0);
+      for (let d = 0; d < len; d += 60) {
+        const px = x0 + ((x1 - x0) * d) / len, py = y0 + ((y1 - y0) * d) / len;
+        // a yard half its length out from the end of the line ends where the line does, and reaches no further into town
+        const out = Math.hypot(px - end[0], py - end[1]);
+        if (far([px, py]) <= R * 1.4 + pl / 2 || out < pl) along.push({ px, py, la, d: Math.abs(out - pl / 2) + (far([px, py]) < far(end) ? pl : 0) });
+      }
+    }
+  }
+  along.sort((p, q) => p.d - q.d);
   for (const limit of [0.05, 0.12, 0.3]) {
-    for (const road of (o.roads ?? []).filter((r) => r.cls >= 3 && !r.invented)) {
-      for (let i = 1; i < road.pts.length && !spot; i++) {
-        const [x0, y0] = road.pts[i - 1], [x1, y1] = road.pts[i], len = Math.hypot(x1 - x0, y1 - y0);
-        for (let d = 0; d < len && !spot; d += 120) {
-          const px = x0 + ((x1 - x0) * d) / len, py = y0 + ((y1 - y0) * d) / len, away = Math.hypot(px - core.x, py - core.y);
-          if (away > R * 1.4 + pl / 2) continue;
-          const la = Math.atan2(y1 - y0, x1 - x0);
-          for (const side of [1, -1]) {
-            const cx = px - Math.sin(la) * beside * side, cy = py + Math.cos(la) * beside * side, poly = rectPoly(cx, cy, la, pl, pw);
-            if (!spot && o.flatDry(poly, limit) && !nearRect(core.x, core.y, rectFromPoly(poly), 24)) spot = { cx, cy, poly, a: la };
-          }
-        }
+    for (const { px, py, la } of along) {
+      for (const side of [1, -1]) {
+        const cx = px - Math.sin(la) * beside * side, cy = py + Math.cos(la) * beside * side, poly = rectPoly(cx, cy, la, pl, pw);
+        if (!spot && o.flatDry(poly, limit) && !nearRect(core.x, core.y, rectFromPoly(poly), 24)) spot = { cx, cy, poly, a: la };
       }
       if (spot) break;
     }

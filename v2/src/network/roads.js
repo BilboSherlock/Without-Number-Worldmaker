@@ -6,11 +6,13 @@
  *     on much finer hexes near each town. Later roads get a discount for following earlier ones, so they merge.
  *  2. The hexes used form a graph. Chains between towns and junctions become edges, straightened and smoothed once, so roads
  *     that share a way share one line.
- *  3. Wherever an edge is over water, a bridge, ford or ferry is recorded, by technology and width.
+ *  3. A railway does not run into the middle of a town: every line a town has ends at one station set back from it, lines
+ *     coming from different sides meeting there, and a road takes people the rest of the way.
+ *  4. Wherever an edge is over water, a bridge, ford or ferry is recorded, by technology and width.
  *
  * The stored line is the road: nothing adds detail to it later.
  */
-import { addressOf, addressVec, neighboursOf, levelForKm, spacingKm } from '../kernel/hexgrid.js';
+import { addressOf, addressVec, neighboursOf, levelForKm, spacingKm, tangentFrame } from '../kernel/hexgrid.js';
 import { MinHeap } from '../kernel/heap.js';
 import { WATER, flowing } from '../surface/field.js';
 import { clamp, mixDir } from '../kernel/math.js';
@@ -176,6 +178,76 @@ function straighten(S, pts) {
   return out;
 }
 
+/** How far from the middle of a town its station stands, metres: a good walk, further for a greater town. */
+export const stationSetback = (people) => clamp(0.55 * Math.sqrt(people / 0.015 / Math.PI), 300, 1800);
+
+/** The point `m` metres along a line from its start, and the index of the first of its points past it. */
+function alongLine(line, m, Rm) {
+  let run = 0;
+  for (let i = 1; i < line.length; i++) {
+    const len = metresBetween(line[i - 1], line[i], Rm);
+    if (run + len >= m && len > 0) return { v: mixDir(line[i - 1], line[i], (m - run) / len), next: i, length: run + len };
+    run += len;
+  }
+  return { v: line.at(-1), next: line.length, length: run };
+}
+
+/** The way round a town from one point to another at their distance from its middle, never cutting across it. */
+function roundTown(centre, from, to, Rm) {
+  const { east, north } = tangentFrame(centre);
+  const polar = (v) => { const x = (v[0] - centre[0]) * east[0] + (v[1] - centre[1]) * east[1] + (v[2] - centre[2]) * east[2], y = (v[0] - centre[0]) * north[0] + (v[1] - centre[1]) * north[1] + (v[2] - centre[2]) * north[2]; return [Math.hypot(x, y), Math.atan2(y, x)]; };
+  const [r0, a0] = polar(from), [r1, a1] = polar(to);
+  let turn = a1 - a0;
+  turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+  const n = Math.max(1, Math.ceil(Math.abs(turn) * Math.max(r0, r1) * Rm / 150)), out = [];
+  for (let k = 1; k < n; k++) {
+    const t = k / n, r = r0 + (r1 - r0) * t, a = a0 + turn * t, x = Math.cos(a) * r, y = Math.sin(a) * r;
+    const v = [0, 1, 2].map((i) => centre[i] + east[i] * x + north[i] * y), l = Math.hypot(...v);
+    out.push(v.map((c) => c / l));
+  }
+  return [...out, to];
+}
+
+/**
+ * End every railway at its town's station. A town's greatest, longest line says where the station is, a setback from the
+ * middle along it, and keeps its last stretch as the road in; its other lines come round to meet it there.
+ * @param {{a:string, b:string, cls:number, built:number, line:number[][]}[]} chains
+ * @param {Map<string, object>} points chain ends by key, `town` on a town's own
+ */
+function endAtStations(W, S, chains, points) {
+  const Rm = S.Rm, ends = new Map(); // town → [{chain, end}]
+  for (const chain of chains) {
+    if (chain.cls < 3) continue;
+    for (const end of ['a', 'b']) {
+      const town = points.get(chain[end]).town;
+      if (town !== undefined) (ends.get(town) ?? ends.set(town, []).get(town)).push({ chain, end });
+    }
+  }
+  const roads = [];
+  for (const [town, lines] of ends) {
+    const lengthOf = (chain) => chain.line.reduce((s, v, i) => s + (i ? metresBetween(chain.line[i - 1], v, Rm) : 0), 0);
+    lines.sort((p, q) => q.chain.cls - p.chain.cls || lengthOf(q.chain) - lengthOf(p.chain));
+    const centre = townVector(W, W.cities[town]);
+    let setback = stationSetback(W.cities[town].pop), station = null;
+    const key = `station:${town}`;
+    for (const { chain, end } of lines) {
+      // measured from this town's end
+      const line = end === 'a' ? chain.line.slice() : chain.line.slice().reverse(), total = lengthOf(chain);
+      const back = Math.min(setback, total * 0.35), cut = alongLine(line, back, Rm);
+      let rest = [cut.v, ...line.slice(cut.next)];
+      if (!station) {
+        station = cut.v; setback = back;
+        points.set(key, { v: station, station: town });
+        // the road in, along the ground the line was routed over
+        roads.push({ a: key, b: chain[end], cls: 2, built: chain.built, line: [station, ...line.slice(0, cut.next).reverse()], station: true });
+      } else rest = [...roundTown(centre, cut.v, station, Rm).reverse(), ...rest.slice(1)];
+      chain.line = end === 'a' ? rest : rest.reverse();
+      chain[end] = key;
+    }
+  }
+  return roads;
+}
+
 /** Stations along a finished road, metres apart: what its profile and earthworks are worked out on. */
 const STATION = 120;
 
@@ -270,12 +342,7 @@ export function buildRoads(W, S) {
     const [a, b] = m.values();
     return a.cls !== b.cls || a.built !== b.built;
   };
-  const done = new Set(), nodes = [], nodeId = new Map(), edges = [];
-  const node = (k) => {
-    let id = nodeId.get(k);
-    if (id === undefined) { id = nodes.length; nodeId.set(k, id); nodes.push({ p: points.get(k).v, city: points.get(k).town ?? -1 }); }
-    return id;
-  };
+  const done = new Set(), chains = [];
   const pair = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   for (const start of links.keys()) {
     if (!isNode(start)) continue;
@@ -289,13 +356,25 @@ export function buildRoads(W, S) {
         chain.push(step);
       }
       const std = standard(RURAL[clamp(cls, 1, 4)], tl);
-      const { pts: line, at } = stations(roundCorners(straighten(S, chain.map((k) => points.get(k))), S.Rm, std.minRadius), S.Rm, STATION);
-      const flat = new Float64Array(line.length * 3);
-      line.forEach((v, i) => flat.set(v, i * 3));
-      const { structures, length } = structuresOf(S, line, tl);
-      const { z, steep, works, grade } = level(S, line, at, structures, std);
-      edges.push({ kind: cls >= 3 ? 'rail' : 'road', cls: clamp(cls, 1, 4), built, a: node(chain[0]), b: node(chain.at(-1)), points: flat, z, works, grade, steep, width: std.width, structures, length });
+      chains.push({ a: chain[0], b: chain.at(-1), cls, built, line: roundCorners(straighten(S, chain.map((k) => points.get(k))), S.Rm, std.minRadius) });
     }
+  }
+  chains.push(...endAtStations(W, S, chains, points));
+
+  const nodes = [], nodeId = new Map(), edges = [];
+  const node = (k) => {
+    let id = nodeId.get(k);
+    if (id === undefined) { id = nodes.length; nodeId.set(k, id); const p = points.get(k); nodes.push({ p: p.v, city: p.town ?? -1, ...(p.station !== undefined ? { station: p.station } : {}) }); }
+    return id;
+  };
+  for (const { a, b, cls, built, line: raw, station } of chains) {
+    const std = standard(RURAL[clamp(cls, 1, 4)], tl);
+    const { pts: line, at } = stations(raw, S.Rm, STATION);
+    const flat = new Float64Array(line.length * 3);
+    line.forEach((v, i) => flat.set(v, i * 3));
+    const { structures, length } = structuresOf(S, line, tl);
+    const { z, steep, works, grade } = level(S, line, at, structures, std);
+    edges.push({ kind: cls >= 3 ? 'rail' : 'road', cls: clamp(cls, 1, 4), built, a: node(a), b: node(b), points: flat, z, works, grade, steep, width: std.width, structures, length, ...(station ? { station: true } : {}) });
   }
   return { nodes, edges, refused };
 }

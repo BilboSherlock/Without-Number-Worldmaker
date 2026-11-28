@@ -12,7 +12,6 @@ import { townVector } from '../surface/siting.js';
 import { drawHexGrid, hexLevelFor } from './surface-render.js';
 import { paintPlan, paintLabels, hitPlan, bakeCanvas, districtColor, ALL_LAYERS, BAKE } from './town-paint.js';
 
-export { FILLS, USE_COLOR, districtColor } from './town-paint.js';
 
 const css = (el, name, fallback) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
 

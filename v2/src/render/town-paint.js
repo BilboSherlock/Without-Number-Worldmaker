@@ -36,7 +36,7 @@ export function townGround(hit, grain = 0) {
   switch (hit.kind) {
     case TOWN.STREET: return [190, 180, 155];
     case TOWN.BUILDING: { const b = plan.buildings[hit.building]; if (b.roofColor) return b.roofColor; const c = rgb(USE_COLOR[b.use] ?? '#b0a090'); return [c[0] * 0.75, c[1] * 0.72, c[2] * 0.7]; }
-    case TOWN.LOT: { const d = districtRgb(plan.blocks[hit.block].district); return [150 + d[0] * 0.12, 142 + d[1] * 0.12, 120 + d[2] * 0.12]; }
+    case TOWN.LOT: { const d = districtRgb(plan.blocks[hit.block].district); return [138 + d[0] * 0.12, 140 + d[1] * 0.12, 108 + d[2] * 0.12]; }
     case TOWN.PARK: return [124, 158, 90];
     case TOWN.VERGE: return grain > 0.2 ? [146, 142, 114] : [132, 148, 100];
     case TOWN.SITE: return [128, 132, 136];

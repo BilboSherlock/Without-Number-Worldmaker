@@ -50,7 +50,8 @@ export function buildStreetGraph(streets, o) {
         if (s.st === st || s.st.rail) continue; // a street does not end on a railway
         const h = nearestOnSegment(p[0], p[1], A(s), B(s));
         // never onto a stretch over water (a bridge), unless the street already ends in water
-        if (h.d <= tol && (!best || h.d < best.d) && !(o.wet?.(h.x, h.y) && !o.wet(p[0], p[1]))) best = { ...h, i };
+        // and never into ground that is someone's precinct, wherever it starts
+        if (h.d <= tol && (!best || h.d < best.d) && !(o.wet?.(h.x, h.y) && !o.wet(p[0], p[1])) && !o.barred?.(h.x, h.y)) best = { ...h, i };
       }
       if (best) {
         const s = segs[best.i];

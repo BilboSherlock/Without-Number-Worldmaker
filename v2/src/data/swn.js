@@ -18,11 +18,6 @@ export const hasKey = (table, key) => table.some((r) => r.key === key);
 const TAG_INDEX = new Map(TAGS.map((t) => [t.n.toLowerCase(), t]));
 export const tagByName = (name) => TAG_INDEX.get(String(name).toLowerCase()) ?? null;
 
-export const starByName = (s) => {
-  const q = String(s).toLowerCase();
-  return STARS.find((x) => x.n.toLowerCase().includes(q) || q.includes(x.n.split(' ')[0].toLowerCase())) ?? null;
-};
-
 /** Human labels for the five profile fields of a world. */
 export function profileLabels(w) {
   const tl = byKey(TECH, w.tech);

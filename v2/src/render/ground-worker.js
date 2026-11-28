@@ -16,8 +16,8 @@ self.onmessage = (e) => {
       surface = surfaceOf(W);
       bases.clear();
     } else if (m.type === 'base') bases.set(m.key, m.colors);
+    else if (m.type === 'cleared') surface.cleared = m.towns;
     else if (m.type === 'rows') {
-      surface.cleared = m.job.cleared;
       const out = paintRows(surface, m.job, bases.get(m.base), m.y0, m.y1);
       self.postMessage({ ticket: m.ticket, y0: m.y0, ...out }, [out.px.buffer, out.z.buffer, out.water.buffer]);
     } else if (m.type === 'objects') {

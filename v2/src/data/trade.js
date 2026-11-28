@@ -41,4 +41,3 @@ export function rollSpec(rng, spec) {
   return s;
 }
 
-export const GOOD_BY_ID = (id) => GOODS[id];

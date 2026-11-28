@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIXTURES, worldOf } from './helpers.js';
-import { generateSettlement, toYaml, toMarkdown, CLASSES } from '../src/settlement/generate.js';
+import { generateSettlement, toYaml, toMarkdown } from '../src/settlement/generate.js';
+import { CLASSES } from '../src/data/settlement.data.js';
 import { generatePlan } from '../src/settlement/plan.js';
 import { pointInPoly, centroid, polyArea, bbox as polyBounds } from '../src/settlement/geom.js';
 

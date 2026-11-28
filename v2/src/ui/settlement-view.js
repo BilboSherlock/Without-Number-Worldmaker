@@ -5,14 +5,34 @@
  */
 import { h, $, clear, bus, kv, bar, sparkline, toast, copyText, download, status } from '../app/core.js';
 import { app, setView, simulated, currentWorld, worldOf, selectWorld, simulateWorld } from '../app/state.js';
-import { generateSettlement, toYaml, toMarkdown, PROFILES, CLASSES, TABLES as D } from '../settlement/generate.js';
+import { generateSettlement, toYaml, toMarkdown, TABLES as D } from '../settlement/generate.js';
 import { generatePlan, popAt } from '../settlement/plan.js';
-import { SettlementMap, FILLS, districtColor } from '../render/settlement-map.js';
+import { SettlementMap } from '../render/settlement-map.js';
+import { FILLS, districtColor } from '../render/town-paint.js';
 import { asList, baseOf } from '../sector/vault.js';
 import { fmtCompact, fmtInt } from '../kernel/math.js';
 import { TRADE_TYPES } from '../data/trade.js';
 import { regionPage } from './region-view.js';
 import { floorPlans } from '../settlement/rooms.js';
+
+/** The planetfall colony as an outpost record: who sent it, what it is like, what it runs on and what befell it. */
+function colonySection(c) {
+  const works = c.works ?? c.landing, b = works.budget;
+  return [h('h2', 'Planetfall colony'), kv([
+    ['Patron', `${c.patron}, ${c.patronKind}`], ['Founded for', c.purpose], ['Makes', `${c.product}; ${c.serving}`], ['Landing', `${c.founded}, ${fmtInt(c.size.founders)} people${c.location.biome ? `, ${c.location.biome.toLowerCase()} at ${c.location.elevationM} m` : ''}`],
+    ['Mood', c.mood.toLowerCase()], ['Rule', c.ruleLabel], ['Layout', `${c.layout}; ${c.height}`], ['Chronic trouble', c.trouble], ['Security', c.security], ['Technology', `TL${c.technology.landing} at landing, TL${c.technology.today} now`],
+    ['Supply', c.economy.selfSufficient ? `self-sufficient since ${c.economy.selfSufficient}` : c.economy.dependsOnPatron ? 'still depends on its patron’s shipments' : ''],
+    ['What happened', c.events.length ? c.events.map((e) => `${e.year} ${e.kind.toLowerCase()}`).join('; ') : 'nothing recorded'],
+  ]),
+  h('h3', c.works ? `Outpost record, ${fmtInt(b.people)} people` : `Outpost record at landing, ${fmtInt(b.people)} people`),
+  kv(works.facilities.map((f) => [f.name, f.count > 1 ? `× ${f.count}` : '1'])),
+  kv([['Housing', `${fmtInt(b.housing)} places`], ['Fed from its own gardens and fields', `${fmtInt(b.fed)} people`], ['Staff', fmtInt(b.staff)], ['Power', `${b.powerSupply} supplied, ${b.powerUse} used`],
+    ['Workspace to spare', b.workspace], ['Built at', `${fmtCompact(b.built)} cr`], ['Upkeep', `${fmtCompact(b.upkeepPerYear)} cr a year`], ['Payroll', `${fmtCompact(b.payrollPerMonth)} cr a month`],
+    ['Cargo to ship in', `${b.cargoTonsPerMonth} t a month`], ['Earns', b.find ? `${fmtCompact(b.earnsPerMonth)} cr a month from ${b.find} finds` : 'nothing to sell from the ground']])];
+}
+
+/** The ground a town covers, for a caption. */
+export const cityArea = (plan) => { const km2 = plan.footprint.area / 1e6; return `${km2 < 10 ? km2.toFixed(1) : fmtInt(km2)} km²`; };
 
 const PAGES = ['Overview', 'Map', 'Places', 'Region', 'Community', 'Economy', 'History', 'Campaign', 'Data'];
 let page = 'Overview', map, view, content, railEl, inspEl, nav, playTimer = null;
@@ -64,7 +84,7 @@ export function townEntry(worldId, townId) {
 }
 
 /** Make a planet town's settlement and plan, without changing view (the surface map builds the towns it comes to). */
-export function buildTown(worldId, townId) {
+export function makeTown(worldId, townId) {
   let entry = app.settlements.find((s) => s.worldId === worldId && s.townId === townId);
   const W = simulated(worldId), town = W?.cities[townId];
   if (!town) return null;
@@ -161,11 +181,11 @@ function renderRail() {
     h('div', { class: 'pane' }, h('div', { class: 'pane-title' }, h('span', 'Settlements'), h('span', { class: 'aside' }, w?.name ?? '')), ...list,
       h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn primary', onclick: newSession, disabled: !w }, `New on ${w?.name ?? 'a world'}`))),
     h('div', { class: 'pane' }, h('div', { class: 'pane-title' }, h('span', 'Generation')),
-      h('label', { class: 'field', title: 'Which Without Number assumptions apply' }, 'Profile', sel([['', 'Automatic'], ...Object.entries(PROFILES).map(([k, p]) => [k, p.label])], ui.profile, (v) => { ui.profile = v; renderRail(); })),
-      ui.profile === 'Hybrid' ? h('div', { class: 'tags' }, D.MODULES.map(([k, n]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ui.modules[k] ?? PROFILES.Hybrid.modules[k], onchange: (ev) => { ui.modules[k] = ev.target.checked; } }), n))) : null,
+      h('label', { class: 'field', title: 'Which Without Number assumptions apply' }, 'Profile', sel([['', 'Automatic'], ...Object.entries(D.PROFILES).map(([k, p]) => [k, p.label])], ui.profile, (v) => { ui.profile = v; renderRail(); })),
+      ui.profile === 'Hybrid' ? h('div', { class: 'tags' }, D.MODULES.map(([k, n]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ui.modules[k] ?? D.PROFILES.Hybrid.modules[k], onchange: (ev) => { ui.modules[k] = ev.target.checked; } }), n))) : null,
       h('label', { class: 'field', title: 'Quick: profile and seed only. Guided: also the choices below. Custom: also edit any property in the Data page.' }, 'Mode', sel(['Quick', 'Guided', 'Custom'].map((m) => [m, m]), ui.mode, (v) => { ui.mode = v; renderRail(); })),
       h('label', { class: 'field' }, 'Seed', h('div', { class: 'row tight', style: { flexWrap: 'nowrap' } }, h('input', { type: 'text', value: ui.seed, placeholder: e?.input.seed ?? 'random', onchange: (ev) => { ui.seed = ev.target.value; } }), h('button', { class: 'btn', onclick: () => { ui.seed = Math.random().toString(36).slice(2, 8); renderRail(); } }, '⟳'))),
-      ui.mode !== 'Quick' ? h('div', guidedField('Class', 'class', CLASSES.map((c) => c.n)), guidedField('Founding reason', 'foundingReason', D.FOUNDING.map((f) => f.n)), guidedField('Government', 'government', D.GOVERNMENTS.map((g) => g.n)), guidedField('Site', 'site', D.SITE_TYPES), guidedField('Mood', 'mood', D.MOODS.map((m) => m.n)), guidedField('Status', 'status', D.STATUS), guidedField('Origin', 'origin', D.ORIGINS)) : null,
+      ui.mode !== 'Quick' ? h('div', guidedField('Class', 'class', D.CLASSES.map((c) => c.n)), guidedField('Founding reason', 'foundingReason', D.FOUNDING.map((f) => f.n)), guidedField('Government', 'government', D.GOVERNMENTS.map((g) => g.n)), guidedField('Site', 'site', D.SITE_TYPES), guidedField('Mood', 'mood', D.MOODS.map((m) => m.n)), guidedField('Status', 'status', D.STATUS), guidedField('Origin', 'origin', D.ORIGINS)) : null,
       h('label', { class: 'field' }, 'History', sel([['', 'Automatic'], ...Object.keys(D.SIM_INTERVALS).map((k) => [k, k])], ui.history, (v) => { ui.history = v; })),
       h('div', { class: 'row' }, h('button', { class: 'btn primary big', disabled: !w, onclick: () => { if (e && e.worldId === w.id) { e.input.seed = ui.seed || e.input.seed; e.input.profile = ui.profile || undefined; e.input.history = ui.history; e.input.modules = ui.modules; e.input.overrides = { ...e.input.overrides, ...guidedOverrides() }; regenerate(); } else newSession(); } }, 'Generate')),
       h('div', { class: 'row' }, h('button', { class: 'btn sm', disabled: !e?.undo.length, onclick: () => stepHistory(-1) }, 'Undo'), h('button', { class: 'btn sm', disabled: !e?.redo.length, onclick: () => stepHistory(1) }, 'Redo'), h('button', { class: 'btn sm', disabled: !e, onclick: () => { e.input.overrides = {}; e.input.locked = []; regenerate(); } }, 'Reset'))),
@@ -216,7 +236,7 @@ function summaryInspector(S) {
 function overview(e, S) {
   const W = e.ctx.W;
   content.append(sheet(
-    h('h1', S.name), h('p', { class: 'dim' }, `${S.class} on ${S.world}${S.culture ? ` · ${S.culture}` : ''} · ${PROFILES[S.profile]?.label ?? S.profile}`),
+    h('h1', S.name), h('p', { class: 'dim' }, `${S.class} on ${S.world}${S.culture ? ` · ${S.culture}` : ''} · ${D.PROFILES[S.profile]?.label ?? S.profile}`),
     h('div', { class: 'statgrid' }, ...[[fmtCompact(S.pop), 'people'], [S.age, 'years old'], [S.districts.length, 'districts'], [S.facilities.length, 'facilities'], [S.trend ?? '—', 'trend'], [S.scale, 'scale']].map(([v, l]) => h('div', { class: 'stat' }, h('b', String(v)), h('span', l)))),
     S.checks.map((c) => h('div', { class: `note ${c.level === 'warning' ? 'warn' : ''}` }, c.text)),
     h('h2', 'Why it exists'), h('p', S.purpose, ' ', src(S, 'foundingReason')), kv([['Founding reason', S.foundingReason], ['Origin', S.origin], ['Patron', S.patron], ['Founded', `${S.founded} (${S.age} years ago)`]]),
@@ -224,6 +244,7 @@ function overview(e, S) {
     h('div', { class: 'tags' }, S.tags.map((t) => h('span', { class: `tag`, title: t.summary }, t.name))),
     h('h2', 'Site'), kv([['Type', h('span', S.site, ' ', src(S, 'site'))], S.siteDetail ? ['Ground', `${S.siteDetail.elevation} m, ${S.siteDetail.annualTempC} °C, ${S.siteDetail.rainfallMm} mm rain a year`] : ['Ground', 'not simulated'], S.siteDetail?.hazards?.length ? ['Hazards', S.siteDetail.hazards.join(', ')] : null].filter(Boolean)),
     h('h2', 'Infrastructure'), kv([['Transport', S.infrastructure.transport.join(', ')], ['Power', S.infrastructure.power.join(', ')], ['Water', S.infrastructure.water.join(', ')], ['Critical systems', S.critical.join(', ')]]),
+    S.colony ? colonySection(S.colony) : null,
     // known once the town has been planned
     e.plan?.homes ? [h('h2', 'Buildings'), kv([['Built with', e.plan.fabric.summary], ['Homes', `${fmtInt(e.plan.homes.households)} households of about ${e.plan.homes.size} people`], ['Doubled up', e.plan.homes.crowded ? `${fmtInt(e.plan.homes.crowded)} households, for want of room` : ''], ['Without a home', e.plan.homes.unhoused ? `${fmtInt(e.plan.homes.unhoused)} households` : '']])] : null,
     h('h2', 'Outlook'), h('p', `The settlement is ${S.trend?.toLowerCase() ?? 'stable'}. ${S.problems[0] ? `The most pressing trouble: ${S.problems[0].text.toLowerCase()}.` : ''}`),
@@ -251,13 +272,13 @@ function mapPage(e, S) {
   map = new SettlementMap(canvas, { onHover: (hit) => hover(hit, e), onClick: (hit) => { map.selected = hit?.type && hit.type !== 'ground' ? hit : null; map.invalidate(); inspect(hit, e); } });
   new ResizeObserver(() => map.resize()).observe(canvas);
   map.setPlan(plan, S, e.ctx.W && e.ctx.town ? { W: e.ctx.W, town: e.ctx.town } : null); map.resize();
-  ctl.append(h('div', { class: 'pane-title' }, h('span', 'Map'), h('span', { class: 'aside' }, plan.cropped ? `central ${(plan.R * 2 / 1000).toFixed(1)} km` : `${(plan.width / 1000).toFixed(1)} km wide`)),
+  ctl.append(h('div', { class: 'pane-title' }, h('span', 'Map'), h('span', { class: 'aside' }, plan.cropped ? `centre of ${cityArea(plan)}` : `${(plan.width / 1000).toFixed(1)} km wide`)),
     h('label', { class: 'field' }, 'Fill', h('select', { onchange: (ev) => { map.fill = ev.target.value; map.invalidate(); renderKey(); } }, FILLS.map(([k, n]) => h('option', { value: k }, n)))),
     h('div', layerToggle('buildings', 'Buildings'), layerToggle('streets', 'Streets'), layerToggle('lots', 'Lots'), layerToggle('sites', 'Ports, fields and stations'), layerToggle('wall', 'Walls'), layerToggle('fields', 'Fields'), layerToggle('labels', 'Labels'), layerToggle('places', 'Places'), e.ctx.W && e.ctx.town ? layerToggle('hexes', 'Hex grid') : null),
     h('div', { class: 'small dim', style: { margin: '6px 0 2px' } }, 'Timeline ', yearOut), h('div', { class: 'row tight', style: { flexWrap: 'nowrap' } }, play, slider), popOut,
     h('div', { class: 'row tight' }, h('button', { class: 'btn sm', onclick: () => map.fit() }, 'Fit'), h('button', { class: 'btn sm', onclick: () => canvas.toBlob((b) => { const u = URL.createObjectURL(b); const a = h('a', { href: u, download: `${S.name}.png` }); document.body.append(a); a.click(); a.remove(); }) }, 'PNG'), h('button', { class: 'btn sm', onclick: () => { e.input.seed = `${e.input.seed.split('~')[0]}~${Math.random().toString(36).slice(2, 5)}`; regenerate(); } }, 'New map')));
   const key = h('div', { class: 'legend' });
-  const renderKey = () => { clear(key, h('b', FILLS.find(([k]) => k === map.fill)?.[1] ?? ''), ...(map.fill === 'district' ? S.districts.map((d) => h('div', { class: 'sw' }, h('i', { style: { background: districtColor(d.id) } }), d.name)) : []), plan.cropped ? h('div', { class: 'faint small' }, `The central ${(plan.R * 2 / 1000).toFixed(1)} km of a city ${(plan.Rfull * 2 / 1000).toFixed(1)} km across.`) : null); };
+  const renderKey = () => { clear(key, h('b', FILLS.find(([k]) => k === map.fill)?.[1] ?? ''), ...(map.fill === 'district' ? S.districts.map((d) => h('div', { class: 'sw' }, h('i', { style: { background: districtColor(d.id) } }), d.name)) : []), plan.cropped ? h('div', { class: 'faint small' }, `The centre of a city covering ${cityArea(plan)}.`) : null); };
   content.append(ctl, key); renderKey(); renderPop();
   clear(inspEl, h('p', { class: 'dim' }, 'Click the map to inspect a district, block, building, gate or place.'));
 }
@@ -374,7 +395,7 @@ function campaign(e, S) {
 function data(e, S) {
   const editable = ui.mode === 'Custom';
   const rows = [['name', 'Name'], ['class', 'Class'], ['population', 'Population'], ['founded', 'Founded'], ['status', 'Status'], ['mood', 'Mood'], ['government', 'Government'], ['site', 'Site'], ['foundingReason', 'Founding reason'], ['origin', 'Origin'], ['profile', 'Profile']];
-  const opts = { class: CLASSES.map((c) => c.n), status: D.STATUS, mood: D.MOODS.map((m) => m.n), government: D.GOVERNMENTS.map((g) => g.n), site: D.SITE_TYPES, foundingReason: D.FOUNDING.map((f) => f.n), origin: D.ORIGINS, profile: Object.keys(PROFILES) };
+  const opts = { class: D.CLASSES.map((c) => c.n), status: D.STATUS, mood: D.MOODS.map((m) => m.n), government: D.GOVERNMENTS.map((g) => g.n), site: D.SITE_TYPES, foundingReason: D.FOUNDING.map((f) => f.n), origin: D.ORIGINS, profile: Object.keys(D.PROFILES) };
   const cell = (k) => {
     if (!editable) return h('span', String(S[k] ?? ''));
     const apply = (v) => { e.input.overrides[k] = (k === 'population' || k === 'founded') ? +v : v; if (!e.input.locked.includes(k)) e.input.locked.push(k); regenerate(); };

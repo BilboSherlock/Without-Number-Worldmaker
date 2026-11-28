@@ -11,7 +11,7 @@ import { describeDamage } from '../ways/damage.js';
 import { surfaceOf } from '../surface/field.js';
 import { placeTown } from '../surface/towns.js';
 import { fmtInt } from '../kernel/math.js';
-import { buildTown } from './settlement-view.js';
+import { makeTown } from './settlement-view.js';
 
 const distance = (m) => (m < 950 ? `${Math.round(m / 10) * 10} m` : m < 20000 ? `${(m / 1000).toFixed(1)} km` : `${fmtInt(m / 1000)} km`);
 // a journey short enough to be done at a stretch is told by the hours under way, a longer one by the days it takes
@@ -31,7 +31,7 @@ export function clearRoute() {
 /** A town's streets, planned and put on the ground, so a journey can end at the door and not at the town's name. */
 function ready(W, id) {
   try {
-    const entry = buildTown(app.worldId, id);
+    const entry = makeTown(app.worldId, id);
     if (entry) placeTown(surfaceOf(W), W.cities[id], entry.plan, entry.S);
   } catch (e) { console.warn('town plan failed', e); }
 }

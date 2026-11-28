@@ -7,7 +7,6 @@ import { TRADE_TYPES } from '../data/trade.js';
 import { BIOME } from '../data/earth.js';
 import { genFaction } from '../data/swn.js';
 
-export const LAND_USE = ['Wild', 'Urban', 'Cropland', 'Pasture', 'Forest', 'Barren', 'Water', 'Ice'];
 const FARM_YIELD = [30, 70, 200, 450, 750, 1000]; // people fed per km² of full cropland at fertility 1, by tech level
 const GDP_PER_CAP = [400, 900, 3500, 12000, 30000, 60000];
 

@@ -2,44 +2,32 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { FIXTURES, worldOf, digest, RES } from './helpers.js';
+import { FIXTURES, worldOf, allWorlds, paramsOf, digest, RES } from './helpers.js';
+import { worldsFor } from './tools/worlds.mjs';
+import { fingerprint, explain } from './tools/golden.mjs';
 import { paramsFromWorld } from '../src/world/params.js';
-import { generateWorld } from '../src/world/pipeline.js';
 import { planRoute } from '../src/world/transport.js';
 
 const GOLDEN = fileURLToPath(new URL('./golden.json', import.meta.url));
 
-/** What a world's behaviour boils down to: if any of this moves, a stage changed. */
-function fingerprint(W) {
-  return {
-    elev: digest(W.elev), temp: digest(W.tempAnn), precip: digest(W.precipAnn), biome: digest(W.biome), discharge: digest(W.discharge),
-    pop: digest(W.pop), owner: digest(W.owner), cities: digest(W.cities.map((c) => [c.name, c.cell, Math.round(c.total), c.founded])), history: digest(W.history),
-    totalPop: W.totalPop,
-  };
-}
-
 test('golden: every fixture world reproduces exactly', async () => {
-  const now = {};
-  for (const f of FIXTURES) now[f.name] = fingerprint((await worldOf(f)).W);
-  if (process.env.GOLDEN_UPDATE || !existsSync(GOLDEN)) { writeFileSync(GOLDEN, `${JSON.stringify(now, null, 2)}\n`); return; }
-  const then = JSON.parse(readFileSync(GOLDEN, 'utf8'));
-  for (const f of FIXTURES) {
-    const moved = Object.keys(now[f.name]).filter((k) => now[f.name][k] !== then[f.name]?.[k]);
-    assert.deepEqual(moved, [], `${f.name}: fields changed (${moved.join(', ')}). If this is deliberate, run with GOLDEN_UPDATE=1`);
-  }
+  // made anew, side by side: a golden world is never taken from the cache
+  const worlds = await allWorlds({ fresh: true }), now = Object.fromEntries(FIXTURES.map((f, i) => [f.name, fingerprint(worlds[i])]));
+  if (process.env.GOLDEN_UPDATE || !existsSync(GOLDEN)) { writeFileSync(GOLDEN, `${JSON.stringify(now, null, 1)}\n`); return; }
+  const moved = explain(JSON.parse(readFileSync(GOLDEN, 'utf8')), now);
+  assert.equal(moved.length, 0, ['worlds changed; if that is deliberate, run: npm run golden', ...moved].join('\n'));
 });
 
 test('determinism: the same parameters give the same world', async () => {
-  const f = FIXTURES[0], P = paramsFromWorld(f);
-  P.res = RES;
-  const a = await generateWorld(structuredClone(P), () => {}), b = await generateWorld(structuredClone(P), () => {});
-  assert.deepEqual(fingerprint(a), fingerprint(b));
+  // the cached world against one made now, in another thread
+  const P = paramsOf(FIXTURES[0]), first = (await worldOf(FIXTURES[0])).W, [again] = await worldsFor([P], { fresh: true });
+  assert.deepEqual(explain({ w: fingerprint(first) }, { w: fingerprint(again) }), []);
 });
 
 test('a different seed gives a different world', async () => {
   const P = paramsFromWorld({ ...FIXTURES[0], seed: 'other' });
   P.res = RES;
-  const W = await generateWorld(P, () => {});
+  const [W] = await worldsFor([P]);
   assert.notEqual(digest(W.elev), digest((await worldOf(FIXTURES[0])).W.elev));
 });
 

@@ -1,19 +1,4 @@
-/** Tables for the history simulation: why worlds were settled, how polities are governed, what people believe. */
-
-/** Reasons a patron founded the first colony, with the sort of world each prefers. Weights are application estimates. */
-export const PURPOSES = [
-  { id: 'mine', label: 'a mining charter', needs: 'deposits', w: 3, site: 'resource' },
-  { id: 'farm', label: 'an agricultural colony', needs: 'fertile', w: 3, site: 'food' },
-  { id: 'depot', label: 'a trade depot and refuelling stop', needs: 'port', w: 2.5, site: 'port' },
-  { id: 'research', label: 'a research station', needs: 'feature', w: 1.5, site: 'feature' },
-  { id: 'garrison', label: 'a military garrison', needs: 'defence', w: 1.5, site: 'defence' },
-  { id: 'refuge', label: 'a refuge for exiles', needs: 'remote', w: 1.5, site: 'shelter' },
-  { id: 'faith', label: 'a pilgrim settlement', needs: 'sacred', w: 1, site: 'shelter' },
-  { id: 'prison', label: 'a penal colony', needs: 'remote', w: 0.6, site: 'defence' },
-  { id: 'corp', label: 'a corporate holding', needs: 'deposits', w: 1.5, site: 'port' },
-];
-
-export const PATRON_KINDS = ['Consortium', 'Compact', 'Crown Office', 'Mission Society', 'Survey Authority', 'Syndicate', 'Concord', 'Charter Company', 'Foundation', 'League'];
+/** Tables for the history simulation: how polities are governed, what people believe. */
 
 /** Polity governments. `tl` is the lowest tech level the form is common at; `stab` shifts baseline stability. */
 export const GOVERNMENTS = [

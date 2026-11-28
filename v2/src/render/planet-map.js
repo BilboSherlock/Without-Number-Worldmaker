@@ -14,6 +14,8 @@ import { layerById, layerColors, oceanColor } from './layers.js';
 import { paintPlan, paintLabels, hitPlan, ALL_LAYERS } from './town-paint.js';
 import { surfaceOf } from '../surface/field.js';
 import { placeTown } from '../surface/towns.js';
+import { builtDensity } from '../settlement/programme.js';
+import { QUARTER, quartersIn, madeQuarter, planQuarter } from '../settlement/quarters.js';
 import { GLRenderer } from './gl-map.js';
 
 const HALF_PI = Math.PI / 2;
@@ -39,6 +41,7 @@ export class PlanetMap {
     // how towns are shown where they are close enough to see: they are part of this map, not a view of their own
     this.townStyle = { fill: 'none', layers: new Set(ALL_LAYERS.filter((l) => l !== 'hexes' && l !== 'lots')), year: Infinity, selected: null };
     this.placed = []; this.drawnTowns = [];
+    this.quarterTimer = 0; // the next quarter of a great city waiting to be planned
     this.buf = document.createElement('canvas'); this.bctx = this.buf.getContext('2d');
     this.moving = false; this.dirty = true; this.pending = false; this.idleTimer = 0;
     this.ground = new GroundRenderer(() => this.invalidate());
@@ -409,18 +412,18 @@ export class PlanetMap {
     const get = this.hooks.getTown, W = this.W;
     this.placed = [];
     if (!get) return;
-    const surface = surfaceOf(W), dpr = this.dpr ?? 1;
+    const surface = surfaceOf(W), dpr = this.dpr ?? 1, tl = Math.floor(+(W.techNow ?? W.params.tech) || 0);
     for (const c of this.prep.cities) {
       const town = W.cities[c.id];
       if (town.founded > this.townStyle.year) continue;
-      const radius = Math.max(70, Math.sqrt(c.pop / 0.015 / Math.PI)), px = radius / proj.mpp;
+      const radius = Math.max(70, Math.sqrt((c.pop * 1.12) / builtDensity(tl, c.pop) / Math.PI)), px = radius / proj.mpp;
       if (px * 2 < 60 * dpr) continue;
       const [x, y, visible] = this.project(c.lat, c.lon), margin = px * 3 + 100;
       if (!visible || x < -margin || y < -margin || x > this.canvas.width + margin || y > this.canvas.height + margin) continue;
       const entry = get(c.id, !this.moving);
       if (!entry) continue;
       const placed = placeTown(surface, town, entry.plan, entry.S);
-      if (placed) this.placed.push(placed);
+      if (placed) { placed.ctx = entry.ctx; this.placed.push(placed); }
     }
   }
 
@@ -439,10 +442,11 @@ export class PlanetMap {
       if (!o[2]) continue;
       const a = (ex[0] - o[0]) / step, b = (ex[1] - o[1]) / step, c = (ey[0] - o[0]) / step, d = (ey[1] - o[1]) / step, k = Math.sqrt(Math.abs(a * d - b * c));
       if (k * plan.R * 2 < 90 * dpr) continue; // from here the ground's own pixels show the town
-      const selected = style.selected?.town === placed.town.id ? style.selected.hit : null;
+      const selected = style.selected?.town === placed.town.id && !style.selected.quarter ? style.selected.hit : null;
       ctx.save();
       ctx.setTransform(a, b, c, d, o[0] - a * ax - c * ay, o[1] - b * ax - d * ay);
       paintPlan(ctx, plan, placed.S, { k, dpr, fill: style.fill, layers: style.layers, year: style.year, selected });
+      if (plan.cropped && placed.ctx && k * QUARTER >= 130 * dpr) this.#drawQuarters(ctx, placed, { k, a, b, c, d, e: o[0] - a * ax - c * ay, f: o[1] - b * ax - d * ay });
       ctx.restore();
       this.drawnTowns.push({ placed, k });
       if (style.layers.has('labels') && k > 0.3) {
@@ -454,6 +458,35 @@ export class PlanetMap {
     this.hooks.onTowns?.(this.drawnTowns);
   }
 
+  /**
+   * The quarters of a great city that are in view, in the town's own transform. Those not yet planned are planned one at
+   * a time once the view rests, nearest the middle of the view first, each drawn as soon as it is made.
+   */
+  #drawQuarters(ctx, placed, { k, a, b, c, d, e, f }) {
+    const plan = placed.plan, style = this.townStyle, det = a * d - b * c, W = this.canvas.width, H = this.canvas.height;
+    if (!det) return;
+    const corners = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => [(d * (x - e) - c * (y - f)) / det, (a * (y - f) - b * (x - e)) / det]);
+    const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
+    const list = quartersIn(plan, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+    if (list.length > 48) return; // so far out that the ground's own colour says it
+    let next = null;
+    for (const [i, j] of list) {
+      const quarter = madeQuarter(plan, i, j);
+      if (!quarter) { next ??= [i, j]; continue; }
+      const chosen = style.selected?.town === placed.town.id && style.selected.quarter === `${i},${j}` ? style.selected.hit : null;
+      ctx.save();
+      ctx.translate(...quarter.offset);
+      paintPlan(ctx, quarter.plan, quarter.S, { k, dpr: this.dpr ?? 1, fill: style.fill, layers: style.layers, year: style.year, selected: chosen });
+      ctx.restore();
+    }
+    if (!next || this.moving || this.quarterTimer) return;
+    this.quarterTimer = setTimeout(() => {
+      this.quarterTimer = 0;
+      planQuarter(placed.S, placed.ctx, plan, ...next);
+      this.invalidate();
+    }, 0);
+  }
+
   /** What part of a drawn town is under a screen point: its building, street, block, gate or place. */
   townHit(clientX, clientY) {
     if (!this.drawnTowns.length) return null;
@@ -463,7 +496,15 @@ export class PlanetMap {
       const q = placed.toPlan(v);
       if (!q) continue;
       const hit = hitPlan(placed.plan, q[0], q[1], k, this.townStyle.year);
-      if (hit && (hit.type !== 'ground' || placed.at(q[0], q[1], this.townStyle.year))) return { placed, hit };
+      if (hit && hit.type !== 'ground') return { placed, hit };
+      // past the centre, the quarters made so far answer the same way
+      for (const quarter of placed.plan.quarters?.values() ?? []) {
+        const x = q[0] - quarter.offset[0], y = q[1] - quarter.offset[1];
+        if (x < 0 || y < 0 || x > quarter.plan.width || y > quarter.plan.height) continue;
+        const part = hitPlan(quarter.plan, x, y, k, this.townStyle.year);
+        if (part && part.type !== 'ground') return { placed, hit: part, quarter };
+      }
+      if (hit && placed.at(q[0], q[1], this.townStyle.year)) return { placed, hit };
     }
     return null;
   }

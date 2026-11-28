@@ -25,7 +25,7 @@ const SHIP_COST_PER_TON = 1500;
 const HOUSE_SUFFIX = ['Combine', 'Mercantile', 'Freight Line', 'Trading Company', 'Carriers', 'Exchange', 'Cartel', 'Haulage'];
 const CURRENCY_NAMES = ['credit', 'mark', 'scrip', 'crown', 'thaler', 'bond'];
 
-export const EVENTS = [
+export const MARKET_EVENTS = [
   { id: 'harvest', name: 'Bumper harvest', months: 3, supply: { Agricultural: 1.6, Livestock: 1.3 }, text: (w) => `A bumper harvest on ${w} floods the grain markets.` },
   { id: 'blight', name: 'Blight', months: 4, supply: { Agricultural: 0.45 }, demand: { Medical: 1.3 }, text: (w) => `Blight cuts the harvest on ${w}; food prices climb.` },
   { id: 'strike', name: 'General strike', months: 2, supply: { Tool: 0.55, Consumer: 0.55, Vehicle: 0.55, Postech: 0.6 }, fric: 1, text: (w) => `A general strike idles the factories of ${w}.` },
@@ -341,7 +341,7 @@ export class SectorEconomy {
     EW.quota = Math.floor((EW.pop / 5000) * EW.quotaMul * EW.quotaEv);
     // events
     if (r.chance(0.045) && EW.pop > 0) {
-      const def = r.pick(EVENTS);
+      const def = r.pick(MARKET_EVENTS);
       if (!EW.events.some((e) => e.def.id === def.id)) {
         EW.events.push({ def, until: this.month + def.months + r.int(0, 2), from: this.month });
         for (const b of def.banned ?? []) if (!EW.banned.includes(b)) EW.banned.push(b);
@@ -350,7 +350,7 @@ export class SectorEconomy {
         if (EW.news.length > 12) EW.news.length = 12;
       }
     }
-    if (EW.events.length === 0) EW.banned = EW.banned.filter((t) => !EVENTS.some((e) => e.banned?.includes(t)) || (TRADE_TAGS[EW.tags[0]]?.banned ?? []).includes(t));
+    if (EW.events.length === 0) EW.banned = EW.banned.filter((t) => !MARKET_EVENTS.some((e) => e.banned?.includes(t)) || (TRADE_TAGS[EW.tags[0]]?.banned ?? []).includes(t));
   }
 
   stepShip(ship, r) {

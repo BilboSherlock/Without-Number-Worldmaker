@@ -215,4 +215,3 @@ export function normalizeSector(sec) {
   return sec;
 }
 
-export const clampTech = (t) => clamp(t, 0, 5);

@@ -78,9 +78,18 @@ test('without planned towns a journey between towns is the planet road itself', 
 
 test('a railway keeps its own right of way through a town, and is boarded at the station', async () => {
   const { W } = await worldOf(base), net = W.network;
-  // the towns a railway runs into
-  const served = [...new Set(net.roads.filter((e) => e.cls >= 3).flatMap((e) => [net.roadNodes[e.a].city, net.roadNodes[e.b].city]))].filter((c) => c >= 0);
+  // the towns a railway runs into: each has one station, set back from its middle, that all its lines reach
+  const served = [...new Set(net.roads.filter((e) => e.cls >= 3).flatMap((e) => [net.roadNodes[e.a].station, net.roadNodes[e.b].station]))].filter((c) => c !== undefined);
   assert.ok(served.length > 0);
+  const Rm = W.grid.R * 1000;
+  for (const id of served) {
+    assert.equal(net.roadNodes.filter((n) => n.station === id).length, 1, `${W.cities[id].name} has more than one station`);
+    const centre = townVector(W, W.cities[id]);
+    for (const e of net.roads.filter((r) => r.cls >= 3)) {
+      for (let i = 0; i < e.points.length; i += 3) assert.ok(gap([e.points[i], e.points[i + 1], e.points[i + 2]], centre, Rm) > 80, `a railway runs into the middle of ${W.cities[id].name}`);
+    }
+    assert.ok(net.roads.some((r) => r.station && (net.roadNodes[r.a].station === id || net.roadNodes[r.b].station === id)), `no road from the station into ${W.cities[id].name}`);
+  }
   let crossings = 0;
   for (const id of served.slice(0, 3)) {
     const placed = plan(W, id), made = placed.plan, rails = made.streets.filter((s) => s.rail);

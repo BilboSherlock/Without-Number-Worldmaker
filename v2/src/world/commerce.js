@@ -60,14 +60,15 @@ const round = (x) => Math.round(x * 1000) / 1000;
 
 /**
  * Record on each town the trade it sees, from the demand carried by the network: `index` (all of it, 1 being the usual town),
- * the shares of it that are only `passing` through and that go by `sea`, and `harbour`, its sea trade against the usual port.
+ * the shares of it that are only `passing` through and that go by water (`sea`, rivers too), and `harbour`, its water
+ * trade against the usual port.
  * @param {object[]} towns
  * @param {{own: number[], through: number[], sea: number[]}} flows demand by town, in the order of `towns`
  */
 export function measureTrade(towns, { own, through, sea }) {
   const total = towns.map((_, i) => own[i] + through[i] + sea[i]), usual = median(total), usualSea = median(sea);
   towns.forEach((town, i) => {
-    // a river port has no sea lanes to be measured by, and is taken as a usual one
+    // a harbour with no traffic measured is taken as a usual one
     town.trade = { index: round(total[i] / usual), passing: round(total[i] ? through[i] / total[i] : 0), sea: round(total[i] ? sea[i] / total[i] : 0), harbour: town.coastal || sea[i] > 0 ? round(sea[i] / usualSea) : 1 };
   });
 }
